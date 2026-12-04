@@ -2,6 +2,10 @@
 .idea/
 *.iml
 
+# Python
+__pycache__/
+*.pyc
+
 # Android
 android/.gradle/
 android/**/build/
