@@ -64,6 +64,7 @@ def main():
     events = [r for r in records if r.get("type") == "event"]
     notes = [r for r in records if r.get("type") == "notification"]
     removals = [r for r in records if r.get("type") == "removed"]
+    dump_errors = [r for r in records if r.get("type") == "dump_error"]
 
     lines = [f"# Orbit capture report — {ndjson.parent.name}", ""]
 
@@ -92,6 +93,7 @@ def main():
         f"- notifications: {len(notes)}",
         f"- removals: {len(removals)}",
         f"- events: {len(events)}",
+        f"- dump errors: {len(dump_errors)}",
         f"- unparseable lines: {bad}",
     ]
 

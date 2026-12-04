@@ -22,10 +22,9 @@ class LoggerService : NotificationListenerService() {
         val active = runCatching { activeNotifications }.getOrNull() ?: return
         active.forEach { sbn ->
             if (shouldCapture(sbn)) {
-                LogStore.appendRecord(
-                    this,
-                    NotificationDumper.dump(this, sbn, fromActive = true)
-                )
+                runCatching { NotificationDumper.dump(this, sbn, fromActive = true) }
+                    .onSuccess { LogStore.appendRecord(this, it) }
+                    .onFailure { LogStore.appendDumpError(this, sbn, it) }
             }
         }
     }
@@ -37,7 +36,9 @@ class LoggerService : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null || !shouldCapture(sbn)) return
-        LogStore.appendRecord(this, NotificationDumper.dump(this, sbn, fromActive = false))
+        runCatching { NotificationDumper.dump(this, sbn, fromActive = false) }
+            .onSuccess { LogStore.appendRecord(this, it) }
+            .onFailure { LogStore.appendDumpError(this, sbn, it) }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {

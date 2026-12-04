@@ -180,6 +180,30 @@ object LogStore {
         enqueue(o, LogEntry(now(), sbn.packageName, "notification removed", "", "", false, "removed"))
     }
 
+    fun appendDumpError(context: Context, sbn: StatusBarNotification, error: Throwable) {
+        if (!isRecording(context)) return
+        val o = JSONObject()
+            .put("type", "dump_error")
+            .put("pkg", sbn.packageName)
+            .put("id", sbn.id)
+            .put("key", sbn.key)
+            .put("error", error.javaClass.simpleName)
+            .put("message", error.message?.take(1000) ?: JSONObject.NULL)
+        stamp(o)
+        enqueue(
+            o,
+            LogEntry(
+                now(),
+                sbn.packageName,
+                "dump error",
+                error.javaClass.simpleName,
+                "",
+                false,
+                "dump_error"
+            )
+        )
+    }
+
     fun recentSnapshot(): List<LogEntry> = synchronized(recent) { recent.toList() }
 
     fun exportZip(context: Context, session: String): File? {

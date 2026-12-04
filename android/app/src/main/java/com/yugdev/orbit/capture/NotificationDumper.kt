@@ -111,8 +111,17 @@ object NotificationDumper {
         is Array<*> -> value.map { it?.javaClass?.simpleName ?: "null" }
         is Iterable<*> -> value.map { it?.javaClass?.simpleName ?: "null" }
         is android.app.PendingIntent -> "<PendingIntent>"
-        is Icon -> "<Icon type=${value.type} pkg=${value.resPackage} res=${value.resId}>"
+        is Icon -> iconSummary(value)
         else -> "<${value.javaClass.simpleName}>"
+    }
+
+    private fun iconSummary(icon: Icon): String = buildString {
+        append("<Icon type=").append(icon.type)
+        if (icon.type == Icon.TYPE_RESOURCE) {
+            append(" pkg=").append(icon.resPackage)
+            append(" res=").append(icon.resId)
+        }
+        append(">")
     }
 
     private fun dumpActions(
