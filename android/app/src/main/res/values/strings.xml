@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Orbit</string>
+    <string name="nls_label">Orbit notification capture</string>
+
+    <string name="title">ORBIT</string>
+    <string name="subtitle">Notification capture</string>
+
+    <string name="access_granted">Notification access: granted</string>
+    <string name="access_missing">Notification access: not granted</string>
+    <string name="access_open">Open access settings</string>
+    <string name="access_enable">Enable notification access</string>
+    <string name="access_needed_toast">Grant notification access first, then start recording.</string>
+    <string name="restricted_hint">Android 13+: if access is blocked, open App info → menu → Allow restricted settings.</string>
+
+    <string name="battery_unrestricted">Battery optimisation: unrestricted</string>
+    <string name="battery_restricted">Battery optimisation: restricted</string>
+    <string name="battery_button">Allow background</string>
+
+    <string name="capture_all">Capture all apps</string>
+    <string name="capture_all_hint">Off: Google Maps and Maps Go only.</string>
+
+    <string name="start_recording">Start recording</string>
+    <string name="stop_recording">Stop recording</string>
+    <string name="session_active">Session %1$s • %2$d records</string>
+    <string name="session_last">Last session %1$s • %2$d records</string>
+    <string name="session_none">No session yet</string>
+
+    <string name="live_capture">LIVE CAPTURE</string>
+    <string name="empty_log">No notifications captured yet</string>
+    <string name="record_count">%1$d records</string>
+    <string name="share_log">Share log</string>
+    <string name="nothing_to_share">Nothing to share yet</string>
+
+    <string name="recording_channel">Recording</string>
+    <string name="recording_channel_desc">Shown while Orbit captures navigation notifications</string>
+    <string name="recording_title">Orbit is recording</string>
+    <string name="recording_text">Session %1$s</string>
+</resources>

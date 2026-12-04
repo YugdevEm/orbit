@@ -1,0 +1,16 @@
+.DS_Store
+.idea/
+*.iml
+
+# Android
+android/.gradle/
+android/**/build/
+android/local.properties
+android/captures/
+android/.cxx/
+
+# Firmware
+firmware/build/
+firmware/sdkconfig
+firmware/sdkconfig.old
+firmware/managed_components/

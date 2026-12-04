@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Orbit" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/orbit_amber</item>
+        <item name="colorOnPrimary">@color/orbit_black</item>
+        <item name="colorSecondary">@color/orbit_amber</item>
+        <item name="colorOnSecondary">@color/orbit_black</item>
+        <item name="android:colorBackground">@color/orbit_black</item>
+        <item name="colorSurface">@color/orbit_surface</item>
+        <item name="colorOnSurface">@color/orbit_text</item>
+        <item name="colorOnSurfaceVariant">@color/orbit_muted</item>
+        <item name="android:statusBarColor">@color/orbit_black</item>
+        <item name="android:navigationBarColor">@color/orbit_black</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>
