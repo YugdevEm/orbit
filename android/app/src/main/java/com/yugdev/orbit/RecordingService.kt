@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import com.yugdev.orbit.capture.LogStore
 
@@ -17,6 +18,8 @@ import com.yugdev.orbit.capture.LogStore
  * and gives the rider a visible recording indicator.
  */
 class RecordingService : Service() {
+
+    private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -32,6 +35,7 @@ class RecordingService : Service() {
         return when (intent?.action) {
             ACTION_STOP -> {
                 LogStore.stopSession(this)
+                releaseWakeLock()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 START_NOT_STICKY
@@ -44,9 +48,36 @@ class RecordingService : Service() {
                     LogStore.startSession(this)
                 }
                 startForegroundCompat()
+                acquireWakeLock()
                 START_STICKY
             }
         }
+    }
+
+    override fun onDestroy() {
+        releaseWakeLock()
+        super.onDestroy()
+    }
+
+    /**
+     * Screen-off is the normal riding state. Without a wake lock the CPU can
+     * suspend and notification callbacks are delivered in multi-minute bursts,
+     * which is useless for a live display.
+     */
+    private fun acquireWakeLock() {
+        if (wakeLock?.isHeld == true) return
+        val power = getSystemService(PowerManager::class.java)
+        wakeLock = power
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Orbit:recording")
+            .apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+    }
+
+    private fun releaseWakeLock() {
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
