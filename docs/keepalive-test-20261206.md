@@ -71,3 +71,7 @@ boundary.
 - After the ride, run `python3 tools/analyze_log.py <session>` and check the
   **Keep-alive** section. Target: max heartbeat gap under ~10 s and near-zero
   frozen time.
+
+Confirmed on a real screen-off ride:
+[ride-analysis-20261206-1809.md](ride-analysis-20261206-1809.md) — 185
+heartbeats, max gap 5.0 s, median delivery lag 0.13 s.

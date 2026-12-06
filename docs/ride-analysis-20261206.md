@@ -22,7 +22,9 @@ display cannot be built on this until the OS stops suspending the app.
 > `mediaPlayback` foreground-service type and writes a 5 s heartbeat. A live
 > screen-off test held the wake lock continuously with no heartbeat gap >5 s.
 > See [keepalive-test-20261206.md](keepalive-test-20261206.md). This ride remains
-> the pre-fix reference set; the next ride measures the fix.
+> the pre-fix reference set; the next ride measures the fix. Result:
+> [ride-analysis-20261206-1809.md](ride-analysis-20261206-1809.md) — median lag
+> 0.13 s, zero freezes.
 
 ## Volume
 
