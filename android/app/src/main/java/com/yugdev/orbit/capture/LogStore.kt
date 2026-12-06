@@ -37,7 +37,6 @@ object LogStore {
     private const val PREFS = "orbit"
     private const val KEY_RECORDING = "recording"
     private const val KEY_SESSION = "session_id"
-    private const val KEY_CAPTURE_ALL = "capture_all"
     private const val MAX_RECENT = 250
     private const val MAX_BYTES = 50L * 1024 * 1024
 
@@ -69,13 +68,6 @@ object LogStore {
 
     fun sessionId(context: Context): String? =
         prefs(context).getString(KEY_SESSION, null)
-
-    fun captureAll(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_CAPTURE_ALL, false)
-
-    fun setCaptureAll(context: Context, value: Boolean) {
-        prefs(context).edit().putBoolean(KEY_CAPTURE_ALL, value).apply()
-    }
 
     fun currentSessionDir(context: Context): File? {
         sessionDir?.let { return it }
@@ -314,7 +306,6 @@ object LogStore {
         o.put("appVersion", appVersion(context))
         o.put("mapsVersion", packageVersion(context, "com.google.android.apps.maps"))
         o.put("mapsLiteVersion", packageVersion(context, "com.google.android.apps.mapslite"))
-        o.put("captureAll", captureAll(context))
         o.put("batteryOptimized", isBatteryOptimized(context))
         runCatching { File(dir, "meta.json").writeText(o.toString(2)) }
     }

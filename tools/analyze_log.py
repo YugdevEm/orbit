@@ -85,7 +85,6 @@ def main():
             "locale",
             "mapsVersion",
             "appVersion",
-            "captureAll",
             "batteryOptimized",
         ):
             if key in meta:

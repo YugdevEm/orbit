@@ -65,9 +65,6 @@ class MainActivity : AppCompatActivity() {
         binding.btnBattery.setOnClickListener { requestBatteryExemption() }
         binding.btnRecord.setOnClickListener { toggleRecording() }
         binding.btnShare.setOnClickListener { shareLog() }
-        binding.switchAllApps.setOnCheckedChangeListener { _, checked ->
-            LogStore.setCaptureAll(this, checked)
-        }
 
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(
@@ -133,7 +130,6 @@ class MainActivity : AppCompatActivity() {
         binding.btnRecord.text = getString(
             if (recording) R.string.stop_recording else R.string.start_recording
         )
-        binding.switchAllApps.isChecked = LogStore.captureAll(this)
 
         val session = LogStore.sessionId(this)
         val count = LogStore.recordCount
