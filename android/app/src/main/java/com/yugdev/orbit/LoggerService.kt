@@ -49,7 +49,6 @@ class LoggerService : NotificationListenerService() {
     private fun shouldCapture(sbn: StatusBarNotification): Boolean {
         if (!LogStore.isRecording(this)) return false
         if (sbn.packageName == packageName) return false
-        if (LogStore.captureAll(this)) return true
         return sbn.packageName in TARGET_PACKAGES
     }
 

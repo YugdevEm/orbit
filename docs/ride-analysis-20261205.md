@@ -93,8 +93,8 @@ a ride to confirm.
 4. **No GPS/speed/heading** — not in notifications; not needed for step 1.
 5. **Locale** — instructions are English and en-GB metric (`m`/`km`,
    `Arrive 2:06 pm`). A parser must be locale-aware for other users.
-6. **Noise** — the ride ran with `captureAll=true`; keep it off. Filter to
-   `category=navigation` for the firmware feed.
+6. **Noise** — this ride ran with the old capture-all toggle on; it has since
+   been removed. Capture is now Maps/Maps Go only.
 7. **ETA is a clock string** — parse to minutes-remaining on the phone before
    sending to the display.
 

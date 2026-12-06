@@ -71,7 +71,7 @@ class RecordingService : Service() {
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Orbit:recording")
             .apply {
                 setReferenceCounted(false)
-                acquire()
+                runCatching { acquire() }
             }
     }
 

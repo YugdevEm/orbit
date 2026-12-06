@@ -106,21 +106,6 @@
             android:orientation="vertical"
             android:padding="14dp">
 
-            <com.google.android.material.materialswitch.MaterialSwitch
-                android:id="@+id/switchAllApps"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/capture_all"
-                android:textColor="@color/orbit_text"
-                android:textSize="14sp" />
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/capture_all_hint"
-                android:textColor="@color/orbit_muted"
-                android:textSize="12sp" />
-
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnRecord"
                 android:layout_width="match_parent"
