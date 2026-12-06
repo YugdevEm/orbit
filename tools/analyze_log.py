@@ -68,6 +68,7 @@ def main():
     notes = [r for r in records if r.get("type") == "notification"]
     removals = [r for r in records if r.get("type") == "removed"]
     dump_errors = [r for r in records if r.get("type") == "dump_error"]
+    heartbeats = [r for r in events if r.get("event") == "heartbeat"]
 
     lines = [f"# Orbit capture report — {ndjson.parent.name}", ""]
 
@@ -97,6 +98,7 @@ def main():
         f"- notifications: {len(notes)}",
         f"- removals: {len(removals)}",
         f"- events: {len(events)}",
+        f"- heartbeats: {len(heartbeats)}",
         f"- dump errors: {len(dump_errors)}",
         f"- unparseable lines: {bad}",
     ]
@@ -115,6 +117,40 @@ def main():
                         f"max {max(deltas) / 1000:.2f} s"
                     )
     lines.append("")
+
+    if heartbeats:
+        lines += ["## Keep-alive", ""]
+        ordered = sorted(
+            (r for r in heartbeats if isinstance(r.get("ts"), (int, float))),
+            key=lambda r: r["ts"],
+        )
+        gaps = [(b["ts"] - a["ts"]) / 1000 for a, b in zip(ordered, ordered[1:])]
+        gaps = [g for g in gaps if g >= 0]
+        if gaps:
+            frozen = [g for g in gaps if g > 10]
+            lines.append(
+                f"- heartbeat gap: median {statistics.median(gaps):.1f} s, "
+                f"max {max(gaps):.1f} s"
+            )
+            lines.append(
+                f"- frozen episodes (>10 s): {len(frozen)}, "
+                f"total {sum(frozen):.0f} s"
+            )
+            if frozen:
+                worst = sorted(frozen, reverse=True)[:8]
+                lines.append(
+                    "- worst gaps: " + ", ".join(f"{g:.0f} s" for g in worst)
+                )
+        for field in ("screenOn", "wakeLock", "audio"):
+            values = [r.get(field) for r in heartbeats if field in r]
+            if values:
+                true = sum(1 for v in values if v)
+                lines.append(f"- heartbeat `{field}`: {true}/{len(values)} true")
+        if any("powerSave" in r for r in heartbeats):
+            values = [r.get("powerSave") for r in heartbeats]
+            true = sum(1 for v in values if v)
+            lines.append(f"- heartbeat `powerSave`: {true}/{len(values)} true")
+        lines.append("")
 
     nav = [r for r in notes if r.get("category") == "navigation"]
     if nav:

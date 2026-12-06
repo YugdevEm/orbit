@@ -87,6 +87,13 @@
                 android:paddingStart="0dp"
                 android:paddingEnd="8dp"
                 android:text="@string/battery_button" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/oem_battery_hint"
+                android:textColor="@color/orbit_muted"
+                android:textSize="11sp" />
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>
 
@@ -114,6 +121,22 @@
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:text="@string/start_recording" />
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/switchAudio"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="@string/keep_alive_audio"
+                android:textColor="@color/orbit_text"
+                android:textSize="13sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/keep_alive_audio_hint"
+                android:textColor="@color/orbit_muted"
+                android:textSize="11sp" />
 
             <TextView
                 android:id="@+id/tvSession"

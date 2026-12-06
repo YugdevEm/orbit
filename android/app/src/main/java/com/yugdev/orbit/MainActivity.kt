@@ -66,6 +66,11 @@ class MainActivity : AppCompatActivity() {
         binding.btnRecord.setOnClickListener { toggleRecording() }
         binding.btnShare.setOnClickListener { shareLog() }
 
+        binding.switchAudio.isChecked = LogStore.isAudioKeepAlive(this)
+        binding.switchAudio.setOnCheckedChangeListener { _, checked ->
+            LogStore.setAudioKeepAlive(this, checked)
+        }
+
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(
                 this,
