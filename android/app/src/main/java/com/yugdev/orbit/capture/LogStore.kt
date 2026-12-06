@@ -37,6 +37,7 @@ object LogStore {
     private const val PREFS = "orbit"
     private const val KEY_RECORDING = "recording"
     private const val KEY_SESSION = "session_id"
+    private const val KEY_AUDIO = "keep_alive_audio"
     private const val MAX_RECENT = 250
     private const val MAX_BYTES = 50L * 1024 * 1024
 
@@ -68,6 +69,13 @@ object LogStore {
 
     fun sessionId(context: Context): String? =
         prefs(context).getString(KEY_SESSION, null)
+
+    fun isAudioKeepAlive(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_AUDIO, true)
+
+    fun setAudioKeepAlive(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_AUDIO, enabled).apply()
+    }
 
     fun currentSessionDir(context: Context): File? {
         sessionDir?.let { return it }
@@ -159,6 +167,21 @@ object LogStore {
             .put("event", event)
         stamp(o)
         enqueue(o, LogEntry(now(), "-", event, "", "", false, event))
+    }
+
+    /**
+     * Writes a diagnostic record (heartbeat, screen transition) straight to the
+     * NDJSON log. It deliberately does not touch the live UI list or the record
+     * counter, so high-frequency heartbeats cannot push real posts out of the
+     * RecyclerView.
+     */
+    fun appendDiagnostic(context: Context, record: JSONObject) {
+        if (!isRecording(context)) return
+        stamp(record)
+        val line = record.toString()
+        io.execute {
+            synchronized(lock) { writeLineLocked(line) }
+        }
     }
 
     fun appendRemoval(context: Context, sbn: StatusBarNotification) {

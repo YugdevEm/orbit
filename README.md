@@ -43,7 +43,9 @@ compile/target SDK 36.
    On Android 13+ sideloads, first allow restricted settings from
    App info -> menu -> Allow restricted settings.
 2. Allow background (disable battery optimisation) for Orbit.
-3. Open Orbit, tap **Start recording**.
+3. Open Orbit, tap **Start recording**. Leave **Keep-alive audio (silent)** on
+   and apply the OnePlus settings in [Keep-alive on aggressive
+   OEMs](#keep-alive-on-aggressive-oems).
 4. Start navigation in Google Maps in two-wheeler mode, lock the screen, and
    ride the test route.
 5. Stop recording, then **Share log**.
@@ -53,7 +55,8 @@ Sessions live under
 
 ```
 meta.json              device, Android/Maps versions, locale, start time
-notifications.ndjson   one JSON record per notification post/removal
+notifications.ndjson   one JSON record per notification post/removal, plus
+                       `heartbeat` and `screen_on`/`screen_off` events
 icons/                 one PNG per distinct icon
 ```
 
@@ -66,8 +69,33 @@ python3 tools/analyze_log.py path/to/session --out report.md
 ```
 
 It groups posts by icon hash, lists the sample titles and text for each group,
-and reports field coverage and update cadence — the inputs to the maneuver
-enum and the BLE payload design.
+and reports field coverage, update cadence, delivery lag, and heartbeat gaps —
+the inputs to the maneuver enum and the BLE payload design.
+
+## Keep-alive on aggressive OEMs
+
+The logger holds a partial wake lock and runs a foreground service. On
+ColorOS/OxygenOS that is not always enough: the OEM freezer can suspend the
+process while the screen is off, releasing the wake lock and delaying
+notification callbacks by minutes.
+
+To defend against that, the service also plays a looping silent WAV at volume 0
+and declares the `mediaPlayback` foreground-service type. The
+**Keep-alive audio (silent)** switch in the app controls it; leave it on for
+rides. If it interferes with other media, turn it off and rely on the settings
+below.
+
+On OnePlus, also set:
+
+- Battery → App optimisation → Orbit → **Don't optimise**
+- **Allow background activity**
+- **Auto-launch**
+- Battery → **Sleep standby optimisation** → off
+- Lock Orbit in the recents screen
+
+Every session writes a `heartbeat` event every 5 s. A gap in the heartbeat is a
+window where the OS suspended the app, so the analyzer can report freeze time
+directly.
 
 ## Test route
 

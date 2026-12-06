@@ -18,6 +18,12 @@ and drained ~100 queued notifications at a time. Of the ~58-minute navigation,
 the listener was effectively suspended for ~53 minutes. A live turn-by-turn
 display cannot be built on this until the OS stops suspending the app.
 
+> **Fix applied 2026-12-06:** the service now plays looping silent audio under a
+> `mediaPlayback` foreground-service type and writes a 5 s heartbeat. A live
+> screen-off test held the wake lock continuously with no heartbeat gap >5 s.
+> See [keepalive-test-20261206.md](keepalive-test-20261206.md). This ride remains
+> the pre-fix reference set; the next ride measures the fix.
+
 ## Volume
 
 | metric | value |
