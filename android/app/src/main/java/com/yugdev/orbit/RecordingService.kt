@@ -18,6 +18,7 @@ import android.os.Looper
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import com.yugdev.orbit.ble.BleLink
 import com.yugdev.orbit.capture.LogStore
 import com.yugdev.orbit.capture.SilentAudio
 import org.json.JSONObject
@@ -53,6 +54,7 @@ class RecordingService : Service() {
             if (wakeLock?.isHeld != true) acquireWakeLock()
             applyAudioPreference()
             LogStore.appendDiagnostic(this@RecordingService, heartbeatRecord())
+            BleLink.sendHeartbeat()
             handler.postDelayed(this, HEARTBEAT_MS)
         }
     }
@@ -70,6 +72,7 @@ class RecordingService : Service() {
 
         return when (intent?.action) {
             ACTION_STOP -> {
+                BleLink.sendIdle()
                 LogStore.stopSession(this)
                 stopKeepAlive()
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -86,6 +89,7 @@ class RecordingService : Service() {
                 startForegroundCompat()
                 acquireWakeLock()
                 applyAudioPreference()
+                BleLink.resume(this)
                 registerScreenReceiver()
                 handler.removeCallbacks(heartbeat)
                 handler.post(heartbeat)

@@ -32,6 +32,26 @@
     <string name="share_log">Share log</string>
     <string name="nothing_to_share">Nothing to share yet</string>
 
+    <string name="display_section">DISPLAY</string>
+    <string name="display_default_name">Orbit display</string>
+    <string name="display_state_idle">Not connected</string>
+    <string name="display_state_off">Bluetooth is off</string>
+    <string name="display_state_permission">Bluetooth permission needed</string>
+    <string name="display_state_scanning">Searching for Orbit display…</string>
+    <string name="display_state_connecting">Connecting to %1$s…</string>
+    <string name="display_state_connected">Connected to %1$s</string>
+    <string name="display_state_error">%1$s</string>
+    <string name="display_find">Find display</string>
+    <string name="display_disconnect">Disconnect</string>
+    <string name="display_stop_scan">Stop search</string>
+    <string name="display_pick_title">Choose your Orbit display</string>
+    <string name="display_pick_item">%1$s\n%2$s · %3$d dBm</string>
+    <string name="display_scan_rescan">Rescan</string>
+    <string name="display_firmware">firmware %1$s · battery %2$d%%</string>
+    <string name="display_firmware_unknown">firmware %1$s</string>
+    <string name="display_last">last: %1$s</string>
+    <string name="display_hint">Power the display, then tap Find display. The ESP32 advertises the Orbit service; the phone connects as a client.</string>
+
     <string name="recording_channel">Recording</string>
     <string name="recording_channel_desc">Shown while Orbit captures navigation notifications</string>
     <string name="recording_title">Orbit is recording</string>

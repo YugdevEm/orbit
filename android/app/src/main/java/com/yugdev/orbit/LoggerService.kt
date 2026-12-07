@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import com.yugdev.orbit.ble.BleLink
 import com.yugdev.orbit.capture.LogStore
 import com.yugdev.orbit.capture.NotificationDumper
 
@@ -23,7 +24,10 @@ class LoggerService : NotificationListenerService() {
         active.forEach { sbn ->
             if (shouldCapture(sbn)) {
                 runCatching { NotificationDumper.dump(this, sbn, fromActive = true) }
-                    .onSuccess { LogStore.appendRecord(this, it) }
+                    .onSuccess {
+                        LogStore.appendRecord(this, it)
+                        BleLink.offerNotification(it)
+                    }
                     .onFailure { LogStore.appendDumpError(this, sbn, it) }
             }
         }
@@ -37,7 +41,10 @@ class LoggerService : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null || !shouldCapture(sbn)) return
         runCatching { NotificationDumper.dump(this, sbn, fromActive = false) }
-            .onSuccess { LogStore.appendRecord(this, it) }
+            .onSuccess {
+                LogStore.appendRecord(this, it)
+                BleLink.offerNotification(it)
+            }
             .onFailure { LogStore.appendDumpError(this, sbn, it) }
     }
 

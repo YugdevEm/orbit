@@ -5,8 +5,9 @@ display (GATT **peripheral/server**). The phone scans for the service UUID,
 connects, and writes a compact navigation state. The display never receives
 images or JSON; it renders the maneuver from an enum.
 
-Status: **v1 draft, not implemented.** Values marked *open* are decisions to
-confirm before coding.
+Status: **v1 implemented** in firmware `0.1.0` (advertise, NAV write, STATUS
+notify, serial log) and app `0.3.0` (scan, connect, write, classify). Bonding,
+the GC9A01 render and the `CONFIG` characteristic are still open.
 
 ## 1. Roles and discovery
 
@@ -62,8 +63,8 @@ ACK. `Write Without Response` can be added later with a sequence-based
 fallback.
 
 The 13-byte `NAV` frame fits the default 20-byte ATT payload, so the link works
-before MTU negotiation. Request MTU 247 after connecting anyway, for future
-extensions.
+without MTU negotiation. v1 does not request a larger MTU; add it when a `TEXT`
+characteristic appears.
 
 ## 3. NAV frame (13 bytes, little-endian)
 
@@ -82,8 +83,8 @@ Rules:
 
 - **State** (`0x01`) is written when the maneuver, distance or ETA changes, and
   on every Maps post.
-- **Heartbeat** (`0x02`) repeats the current state every 5 s when nothing has
-  changed. The display uses it as a liveness signal.
+- **Heartbeat** (`0x02`) repeats the current state every 5 s. The display uses it
+  as a liveness signal.
 - **Idle** (`0x03`) clears the display when navigation ends.
 - The phone keeps a single pending frame. If a write is in flight, the newer
   state replaces the pending one; intermediate frames are dropped. Only the
@@ -134,9 +135,10 @@ until the supervision timeout.
 1. If a bonded device address is stored, connect to it directly.
 2. Otherwise scan with `ScanFilter` on the service UUID for up to 30 s, show
    `Orbit-XXXX` + address + RSSI, and let the user pick. Store the address.
-3. On connect: `requestMtu(247)`, `requestConnectionPriority(HIGH)`, discover
-   services, enable STATUS notifications, bond if not bonded, then write the
-   current state.
+3. On connect: discover services, request `CONNECTION_PRIORITY_HIGH`, enable
+   STATUS notifications, then wait for the next state. v1 does not auto-write a
+   stale state on reconnect; Maps posts again within a couple of seconds.
+   Bonding is step 8 and is not implemented yet.
 4. Serialize GATT operations: one outstanding write; wait for
    `onCharacteristicWrite` before the next.
 5. No `onCharacteristicWrite` within 2 s, or `onConnectionStateChange` with
@@ -225,3 +227,23 @@ display draws its own glyph from the enum.
 - ESP32 serial log of every accepted frame; then the GC9A01 render.
 - End-to-end: Maps navigation → phone → display, screen off, with the
   keep-alive service running.
+
+## 11. Implementation status
+
+| Piece | Where | State |
+|---|---|---|
+| UUIDs, frame encode/decode | `android/.../ble/OrbitProtocol.kt` | done |
+| Maneuver classifier + ETA | `android/.../ble/ManeuverClassifier.kt` | done, 15 unit tests |
+| Scan / connect / write / reconnect | `android/.../ble/BleLink.kt` | done, no bonding |
+| UI status + device picker | `MainActivity` + `activity_main.xml` | done |
+| Notification → NAV frame | `LoggerService` → `BleLink` | done, `category == navigation` only |
+| 5 s heartbeat reuse | `RecordingService` | done |
+| Advertise + NAV/STATUS + serial log | `firmware/src/main.cpp` | done |
+| GC9A01 render | `firmware` | **not started (step 4)** |
+| Bonding / pairing button | both | **not started (step 8)** |
+
+The link can be set up while the app is open, but navigation frames are only
+produced while recording: the notification listener only dumps when a session
+is active. Recording itself never depends on the display; if the display is
+absent or disconnects, the logger keeps writing and the link reconnects with
+1/2/4/8/16/30 s backoff.
