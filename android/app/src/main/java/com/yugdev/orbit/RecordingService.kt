@@ -1,5 +1,6 @@
 package com.yugdev.orbit
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -9,6 +10,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.BatteryManager
 import android.os.Build
@@ -212,11 +214,7 @@ class RecordingService : Service() {
             return
         }
         runCatching {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-            )
+            startForeground(NOTIFICATION_ID, notification, foregroundServiceTypes())
         }.recoverCatching {
             if (Build.VERSION.SDK_INT >= 34) {
                 // Fall back if the media type is rejected on this build.
@@ -229,6 +227,26 @@ class RecordingService : Service() {
                 throw it
             }
         }.getOrThrow()
+    }
+
+    /**
+     * The service keeps the CPU alive (media playback) and owns the BLE link.
+     * Android 14 rejects a declared type whose runtime permission is missing,
+     * so only add `connectedDevice` once Bluetooth permission is granted.
+     */
+    private fun foregroundServiceTypes(): Int {
+        var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+        val bluetoothGranted = if (Build.VERSION.SDK_INT >= 31) {
+            ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) ==
+                PackageManager.PERMISSION_GRANTED
+        } else {
+            ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH) ==
+                PackageManager.PERMISSION_GRANTED
+        }
+        if (bluetoothGranted) {
+            types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+        }
+        return types
     }
 
     private fun buildNotification(): Notification {
