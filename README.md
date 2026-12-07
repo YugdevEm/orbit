@@ -10,21 +10,28 @@ The name comes from the ring-shaped screen and the waypoint ("orbit") model.
 
 ```
 android/    Android companion app (Kotlin)
-firmware/   ESP32-S3 firmware (starts at step 3)
+firmware/   ESP32-S3 firmware (PlatformIO + Arduino)
+docs/       Ride analysis and the BLE contract
+tools/      Log analyzer
 ```
 
 ## Current step
 
-Step 1: the notification logger.
+**Step 1 (logger) is done and proven.** Two screen-off rides showed the ColorOS
+freezer was delaying notifications by minutes; the silent-audio `mediaPlayback`
+foreground service fixed it (median delivery lag 0.13 s, zero heartbeat gaps
+>10 s on the post-fix ride). See `docs/ride-analysis-20261206-1809.md`.
 
-The companion app currently captures Google Maps navigation notifications and
-writes a replayable record of what the phone actually provides: title, text,
-subtext, all extras, actions, small and large icons, and a best-effort dump of
-custom RemoteViews. Icons are saved as PNGs and hashed so that maneuver glyphs
-can be clustered into a stable enum later.
+**Steps 2-3 (BLE link) are in progress.** The app now scans for the ESP32 by
+service UUID, connects as a GATT client, classifies the maneuver on the phone,
+and writes a 13-byte NAV frame; the firmware advertises, logs every frame over
+serial, and answers with STATUS. The GC9A01 render (step 4) is next.
 
-The firmware folder is a placeholder until the notification data has been
-proven usable.
+The logger still captures Google Maps navigation notifications and writes a
+replayable record of what the phone actually provides: title, text, subtext,
+all extras, actions, small and large icons, and a best-effort dump of custom
+RemoteViews. Icons are saved as PNGs and hashed so that maneuver glyphs can be
+clustered into a stable enum later.
 
 ## Build
 
@@ -36,6 +43,39 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 Toolchain: Gradle 8.13, AGP 8.13.0, Kotlin 2.0.21, JDK 17, minSdk 28,
 compile/target SDK 36.
+
+Unit tests for the maneuver classifier and the wire frame:
+
+```bash
+cd android
+./gradlew :app:testDebugUnitTest
+```
+
+## Build the firmware
+
+```bash
+pipx install platformio
+cd firmware
+pio run -t upload
+pio device monitor
+```
+
+See [firmware/README.md](firmware/README.md) for the nRF Connect test, the
+serial output, and the GC9A01 wiring.
+
+## Display link
+
+1. Flash the firmware and open the serial monitor.
+2. In Orbit, tap **Find display**. Grant the Bluetooth permission if asked.
+3. Pick `Orbit-XXXX` from the dialog. The status card shows *Connected to …*
+   and the firmware version.
+4. Start recording. Navigation posts are classified on the phone and written to
+   the display in real time; the service sends a heartbeat every 5 s.
+
+The link is independent of recording: a disconnected display never stops the
+logger, and the phone reconnects with backoff when the display returns. The
+contract (UUIDs, 13-byte NAV frame, maneuver enum, STATUS) is in
+[docs/ble-protocol.md](docs/ble-protocol.md).
 
 ## Capturing a session
 

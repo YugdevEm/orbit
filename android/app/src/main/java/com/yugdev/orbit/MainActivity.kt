@@ -1,6 +1,9 @@
 package com.yugdev.orbit
 
 import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -17,6 +20,7 @@ import android.widget.Toast
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -25,6 +29,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 import androidx.recyclerview.widget.LinearLayoutManager
+import com.yugdev.orbit.ble.BleLink
 import com.yugdev.orbit.capture.LogStore
 import com.yugdev.orbit.databinding.ActivityMainBinding
 import com.yugdev.orbit.ui.LogAdapter
@@ -40,6 +45,18 @@ class MainActivity : AppCompatActivity() {
 
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    private var pickerShown = false
+
+    private val blePermission =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+            if (grants.values.all { it }) {
+                pickerShown = false
+                BleLink.beginScan(this)
+            } else {
+                Toast.makeText(this, R.string.display_state_permission, Toast.LENGTH_LONG).show()
+            }
+        }
 
     private val refreshTask = object : Runnable {
         override fun run() {
@@ -65,6 +82,7 @@ class MainActivity : AppCompatActivity() {
         binding.btnBattery.setOnClickListener { requestBatteryExemption() }
         binding.btnRecord.setOnClickListener { toggleRecording() }
         binding.btnShare.setOnClickListener { shareLog() }
+        binding.btnDisplay.setOnClickListener { onDisplayButton() }
 
         binding.switchAudio.isChecked = LogStore.isAudioKeepAlive(this)
         binding.switchAudio.setOnCheckedChangeListener { _, checked ->
@@ -79,11 +97,16 @@ class MainActivity : AppCompatActivity() {
         ) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+
+        if (BleLink.hasPermissions(this)) {
+            BleLink.start(this)
+        }
     }
 
     override fun onResume() {
         super.onResume()
         LoggerService.requestRebind(this)
+        if (BleLink.hasPermissions(this)) BleLink.start(this)
         handler.post(refreshTask)
     }
 
@@ -93,6 +116,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        if (!LogStore.isRecording(this)) BleLink.stop()
         io.shutdown()
         super.onDestroy()
     }
@@ -150,6 +174,113 @@ class MainActivity : AppCompatActivity() {
             binding.tvEmpty.visibility = if (adapter.itemCount == 0) View.VISIBLE else View.GONE
         }
         binding.tvCount.text = getString(R.string.record_count, count)
+
+        updateDisplayUi()
+        maybeShowPicker()
+    }
+
+    private fun updateDisplayUi() {
+        val display = BleLink.status
+        val name = display.deviceName ?: display.address
+            ?: getString(R.string.display_default_name)
+
+        binding.statusDisplay.text = when (display.state) {
+            BleLink.State.STOPPED -> getString(R.string.display_state_idle)
+            BleLink.State.BLUETOOTH_OFF -> getString(R.string.display_state_off)
+            BleLink.State.NO_PERMISSION -> getString(R.string.display_state_permission)
+            BleLink.State.IDLE -> display.message ?: getString(R.string.display_state_idle)
+            BleLink.State.SCANNING -> getString(R.string.display_state_scanning)
+            BleLink.State.CONNECTING -> getString(R.string.display_state_connecting, name)
+            BleLink.State.CONNECTED -> getString(R.string.display_state_connected, name)
+            BleLink.State.ERROR -> getString(
+                R.string.display_state_error,
+                display.message ?: "error"
+            )
+        }
+
+        val details = buildList {
+            display.firmware?.let { firmware ->
+                val battery = display.batteryPercent
+                add(
+                    if (battery != null) {
+                        getString(R.string.display_firmware, firmware, battery)
+                    } else {
+                        getString(R.string.display_firmware_unknown, firmware)
+                    }
+                )
+            }
+            display.lastManeuver?.let { add(getString(R.string.display_last, it.label)) }
+        }
+        binding.tvDisplayDetail.text = details.joinToString(" · ")
+        binding.tvDisplayDetail.visibility = if (details.isEmpty()) View.GONE else View.VISIBLE
+
+        binding.btnDisplay.text = getString(
+            when (display.state) {
+                BleLink.State.CONNECTED -> R.string.display_disconnect
+                BleLink.State.SCANNING -> R.string.display_stop_scan
+                else -> R.string.display_find
+            }
+        )
+    }
+
+    private fun maybeShowPicker() {
+        if (pickerShown) return
+        val display = BleLink.status
+        if (display.state != BleLink.State.SCANNING && display.state != BleLink.State.IDLE) return
+        val results = BleLink.scanResults
+        if (results.isEmpty()) return
+
+        pickerShown = true
+        val labels = results.map { device ->
+            getString(
+                R.string.display_pick_item,
+                device.name ?: getString(R.string.display_default_name),
+                device.address,
+                device.rssi
+            )
+        }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle(R.string.display_pick_title)
+            .setItems(labels) { _, which ->
+                val device = results[which]
+                BleLink.connect(device.address, device.name)
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .setNeutralButton(R.string.display_scan_rescan) { _, _ ->
+                pickerShown = false
+                BleLink.beginScan(this)
+            }
+            .show()
+    }
+
+    private fun onDisplayButton() {
+        val display = BleLink.status
+        when {
+            display.state == BleLink.State.CONNECTED -> BleLink.disconnect(forget = false)
+            display.state == BleLink.State.SCANNING -> {
+                pickerShown = false
+                BleLink.stopScan()
+            }
+            !BleLink.hasPermissions(this) -> blePermission.launch(BleLink.requiredPermissions())
+            !isBluetoothEnabled() -> {
+                runCatching {
+                    startActivity(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+                }.onFailure {
+                    Toast.makeText(this, R.string.display_state_off, Toast.LENGTH_LONG).show()
+                }
+            }
+            else -> {
+                pickerShown = false
+                BleLink.beginScan(this)
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun isBluetoothEnabled(): Boolean {
+        val manager = getSystemService(BluetoothManager::class.java) ?: return false
+        return runCatching { manager.adapter?.isEnabled == true }.getOrDefault(false)
     }
 
     private fun toggleRecording() {

@@ -15,6 +15,7 @@ android/.cxx/
 
 # Firmware
 firmware/build/
+firmware/.pio/
 firmware/sdkconfig
 firmware/sdkconfig.old
 firmware/managed_components/
