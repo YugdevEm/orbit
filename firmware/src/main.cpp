@@ -9,6 +9,11 @@
 // The GC9A01 render comes next (step 4). Nothing here depends on it.
 //
 // Uses the Arduino core 4.x BLE library (BLE.h), not the retired BLEDevice.h.
+//
+// IMPORTANT: Android's system Bluetooth screen (Settings -> Bluetooth) is not
+// a BLE client for custom services. Tapping Orbit-XXXX there bonds, opens a
+// short GATT link, then drops it after a second or two because no system
+// profile uses it. Use nRF Connect or the Orbit app to hold the link.
 
 #include <Arduino.h>
 #include <BLE.h>
@@ -22,13 +27,15 @@
 
 namespace {
 
-constexpr char FIRMWARE_VERSION[] = "0.1.0";
+constexpr char FIRMWARE_VERSION[] = "0.1.1";
 constexpr uint8_t FW_MAJOR = 0;
 constexpr uint8_t FW_MINOR = 1;
 
 // A frame older than this is stale; the display will dim once it exists.
 constexpr uint32_t STALE_AFTER_MS = 5000;
 constexpr uint32_t STATUS_PERIOD_MS = 2000;
+// A link shorter than this is almost always the phone's system UI.
+constexpr uint32_t SHORT_LINK_MS = 3000;
 
 const BLEUUID SERVICE_UUID(orbit::SERVICE_UUID);
 const BLEUUID NAV_UUID(orbit::NAV_UUID);
@@ -42,18 +49,66 @@ volatile uint32_t lastSeq = 0;
 volatile uint32_t lastFrameMs = 0;
 volatile uint32_t frameCount = 0;
 volatile uint32_t lastStaleLogMs = 0;
+volatile uint32_t connectedSinceMs = 0;
 
 uint8_t statusBuffer[orbit::STATUS_LEN] = {0};
 uint32_t lastStatusMs = 0;
 
+// LED state shared between the BLE task (setters) and loop() (renderer).
+volatile bool ledLinkOn = false;
+volatile uint8_t pendingBlinks = 0;
+bool ledBlinkPhaseOn = false;
+uint8_t ledBlinksLeft = 0;
+uint32_t ledNextMs = 0;
+
 void led(bool on) { digitalWrite(ORBIT_LED_PIN, on ? HIGH : LOW); }
 
-void blink(int times, int onMs = 60, int offMs = 60) {
+// Only used before the BLE stack starts; never call this from a callback.
+void blinkBlocking(int times, int onMs = 60, int offMs = 60) {
     for (int i = 0; i < times; ++i) {
         led(true);
         delay(onMs);
         led(false);
         delay(offMs);
+    }
+}
+
+// Callbacks run on the BLE host task and must not block, so they only leave a
+// request here; loop() renders it.
+void requestBlink(uint8_t times) { pendingBlinks = times; }
+
+void serviceLed(uint32_t now) {
+    if (pendingBlinks > 0 && ledBlinksLeft == 0) {
+        ledBlinksLeft = pendingBlinks;
+        pendingBlinks = 0;
+        ledBlinkPhaseOn = false;
+        ledNextMs = now;
+    }
+    if (ledBlinksLeft > 0) {
+        if (static_cast<int32_t>(now - ledNextMs) >= 0) {
+            ledBlinkPhaseOn = !ledBlinkPhaseOn;
+            led(ledBlinkPhaseOn);
+            if (!ledBlinkPhaseOn) --ledBlinksLeft;
+            ledNextMs = now + 40;
+        }
+        return;
+    }
+    led(ledLinkOn);
+}
+
+const char* disconnectReasonName(uint8_t reason) {
+    switch (reason) {
+        case 0x05: return "authentication failure";
+        case 0x06: return "PIN or key missing (stale bond?)";
+        case 0x08: return "connection timeout";
+        case 0x13: return "remote user terminated (the phone closed the link)";
+        case 0x16: return "local host terminated";
+        case 0x1A: return "unsupported remote feature";
+        case 0x22: return "link-layer response timeout";
+        case 0x3B: return "unacceptable connection parameters";
+        case 0x3D: return "MIC failure (bad bond)";
+        case 0x3E: return "failed to establish connection";
+        default: return "HCI error code";
     }
 }
 
@@ -72,6 +127,12 @@ void buildStatus() {
 
 void notifyStatus() {
     if (!centralConnected || !statusCharacteristic) return;
+    // Notifications go out only to subscribed clients; skip the work (and the
+    // library's "no subscriber" status) until nRF Connect enables STATUS.
+    if (statusCharacteristic.getSubscribedCount() == 0) {
+        lastStatusMs = millis();
+        return;
+    }
     buildStatus();
     statusCharacteristic.setValue(statusBuffer, orbit::STATUS_LEN);
     statusCharacteristic.notify();
@@ -94,7 +155,7 @@ void onNavWrite(BLECharacteristic characteristic, const BLEConnInfo& connection)
 
     lastSeq = frame.seq;
     lastFrameMs = millis();
-    ++frameCount;
+    frameCount = frameCount + 1;
 
     Serial.printf(
         "[nav] #%lu type=%u maneuver=0x%02X(%s) flags=0x%02X dist=%u eta=%u seq=%lu\n",
@@ -107,9 +168,7 @@ void onNavWrite(BLECharacteristic characteristic, const BLEConnInfo& connection)
         static_cast<unsigned>(frame.etaMin),
         static_cast<unsigned long>(frame.seq));
 
-    led(true);
     notifyStatus();
-    led(false);
 }
 
 }  // namespace
@@ -126,7 +185,7 @@ void setup() {
 
     Serial.println();
     Serial.printf("Orbit display firmware %s\n", FIRMWARE_VERSION);
-    blink(3, 120, 120);
+    blinkBlocking(3, 120, 120);
 
     uint8_t mac[6] = {0};
     esp_read_mac(mac, ESP_MAC_BT);
@@ -137,7 +196,7 @@ void setup() {
     if (!initStatus) {
         Serial.printf("[ble] init failed: %s\n", initStatus.toString());
         while (true) {
-            blink(1, 500, 500);
+            blinkBlocking(1, 500, 500);
         }
     }
 
@@ -145,33 +204,63 @@ void setup() {
     if (!server) {
         Serial.println("[ble] createServer failed");
         while (true) {
-            blink(1, 500, 500);
+            blinkBlocking(1, 500, 500);
         }
     }
 
     server.onConnect([](BLEServer s, const BLEConnInfo& connection) {
         (void)s;
         centralConnected = true;
-        Serial.printf("[ble] central connected: %s (MTU %d)\n",
+        connectedSinceMs = millis();
+        Serial.printf("[ble] central connected: %s (MTU %u, bonded=%d, encrypted=%d)\n",
                       connection.getAddress().toString().c_str(),
-                      connection.getMTU());
-        blink(2, 40, 40);
+                      static_cast<unsigned>(connection.getMTU()),
+                      connection.isBonded(),
+                      connection.isEncrypted());
+        requestBlink(2);
     });
 
     server.onDisconnect([](BLEServer s, const BLEConnInfo& connection, uint8_t reason) {
-        (void)connection;
+        const uint32_t linkMs = millis() - connectedSinceMs;
         centralConnected = false;
-        Serial.printf("[ble] central disconnected (0x%02X); advertising again\n",
-                      static_cast<unsigned>(reason));
+        lastFrameMs = 0;
+        Serial.printf("[ble] central disconnected: %s (0x%02X) after %lu ms\n",
+                      disconnectReasonName(reason),
+                      static_cast<unsigned>(reason),
+                      static_cast<unsigned long>(linkMs));
+        (void)connection;
+        if (linkMs < SHORT_LINK_MS && reason == 0x13) {
+            Serial.println("[ble] hint: a short 0x13 drop is normal when the phone's");
+            Serial.println("[ble] system Bluetooth screen connected. Use nRF Connect");
+            Serial.println("[ble] (or the Orbit app) and keep its device page open.");
+        }
         s.startAdvertising();
-        blink(3, 40, 40);
+        requestBlink(3);
     });
+
+    server.onMtuChanged([](BLEServer s, const BLEConnInfo& connection, uint16_t mtu) {
+        (void)s;
+        Serial.printf("[ble] MTU now %u for %s\n",
+                      static_cast<unsigned>(mtu),
+                      connection.getAddress().toString().c_str());
+    });
+
+    BLESecurity security = BLE.getSecurity();
+    if (security) {
+        security.onAuthenticationComplete([](const BLEConnInfo& connection, bool success) {
+            Serial.printf("[ble] pairing %s for %s (bonded=%d, encrypted=%d)\n",
+                          success ? "ok" : "FAILED",
+                          connection.getAddress().toString().c_str(),
+                          connection.isBonded(),
+                          connection.isEncrypted());
+        });
+    }
 
     BLEService service = server.createService(SERVICE_UUID);
     if (!service) {
         Serial.println("[ble] createService failed");
         while (true) {
-            blink(2, 300, 300);
+            blinkBlocking(2, 300, 300);
         }
     }
 
@@ -180,7 +269,7 @@ void setup() {
     if (!nav) {
         Serial.println("[ble] NAV characteristic failed");
         while (true) {
-            blink(2, 300, 300);
+            blinkBlocking(2, 300, 300);
         }
     }
     nav.onWrite(onNavWrite);
@@ -192,7 +281,7 @@ void setup() {
     if (!statusCharacteristic) {
         Serial.println("[ble] STATUS characteristic failed");
         while (true) {
-            blink(3, 300, 300);
+            blinkBlocking(3, 300, 300);
         }
     }
     buildStatus();
@@ -202,7 +291,7 @@ void setup() {
     if (!serverStatus) {
         Serial.printf("[ble] server start failed: %s\n", serverStatus.toString());
         while (true) {
-            blink(3, 300, 300);
+            blinkBlocking(3, 300, 300);
         }
     }
 
@@ -213,17 +302,21 @@ void setup() {
     if (!advertisingStatus) {
         Serial.printf("[ble] advertising failed: %s\n", advertisingStatus.toString());
         while (true) {
-            blink(3, 300, 300);
+            blinkBlocking(3, 300, 300);
         }
     }
 
     Serial.printf("[ble] advertising as %s\n", name);
     Serial.printf("[ble] service %s\n", orbit::SERVICE_UUID);
-    Serial.println("[ble] open nRF Connect, scan, connect, write 13 bytes to NAV");
+    Serial.println("[ble] use nRF Connect or the Orbit app, not Android Settings");
+    Serial.println("[ble] write 13 bytes to NAV; status is notified on ...0002");
+    Serial.println("[ble] press 'b' + Enter in this monitor to erase stored bonds");
 }
 
 void loop() {
     const uint32_t now = millis();
+
+    serviceLed(now);
 
     if (centralConnected && lastFrameMs != 0 &&
         now - lastFrameMs > STALE_AFTER_MS &&
@@ -236,6 +329,18 @@ void loop() {
 
     if (centralConnected && now - lastStatusMs > STATUS_PERIOD_MS) {
         notifyStatus();
+    }
+
+    // Type 'b' in the serial monitor to drop stale bonds (NVS survives reflash).
+    if (Serial.available()) {
+        const int c = Serial.read();
+        if (c == 'b' || c == 'B') {
+            BLESecurity security = BLE.getSecurity();
+            if (security) {
+                BTStatus status = security.deleteAllBonds();
+                Serial.printf("[ble] bonds cleared: %s\n", status.toString());
+            }
+        }
     }
 
     delay(10);

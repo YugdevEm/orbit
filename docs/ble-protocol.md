@@ -5,7 +5,7 @@ display (GATT **peripheral/server**). The phone scans for the service UUID,
 connects, and writes a compact navigation state. The display never receives
 images or JSON; it renders the maneuver from an enum.
 
-Status: **v1 implemented** in firmware `0.1.0` (advertise, NAV write, STATUS
+Status: **v1 implemented** in firmware `0.1.1` (advertise, NAV write, STATUS
 notify, serial log) and app `0.3.0` (scan, connect, write, classify). Bonding,
 the GC9A01 render and the `CONFIG` characteristic are still open.
 
