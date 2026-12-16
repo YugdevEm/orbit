@@ -20,10 +20,14 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelUuid
-import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.yugdev.orbit.call.CallController
+import com.yugdev.orbit.call.CallMonitor
+import com.yugdev.orbit.capture.LogStore
+import com.yugdev.orbit.journey.JourneyMonitor
 import org.json.JSONObject
+import java.util.TimeZone
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -59,8 +63,8 @@ object BleLink {
     private const val KEY_NAME = "display_name"
     private const val SCAN_MS = 12_000L
     private const val WRITE_TIMEOUT_MS = 2_000L
-    private const val FRESH_STATE_MS = 60_000L
     private const val MAX_BACKOFF_MS = 30_000L
+    private const val TIME_SYNC_MS = 5 * 60 * 1000L
 
     @Volatile
     var status: Status = Status()
@@ -78,6 +82,10 @@ object BleLink {
     private var gatt: BluetoothGatt? = null
     private var navCharacteristic: BluetoothGattCharacteristic? = null
     private var statusCharacteristic: BluetoothGattCharacteristic? = null
+    private var callCharacteristic: BluetoothGattCharacteristic? = null
+    private var cmdCharacteristic: BluetoothGattCharacteristic? = null
+    private var appCharacteristic: BluetoothGattCharacteristic? = null
+    private var timeCharacteristic: BluetoothGattCharacteristic? = null
 
     private var started = false
     private var manualDisconnect = false
@@ -89,7 +97,22 @@ object BleLink {
     private var pendingState: NavigationState? = null
     private var pendingType = OrbitProtocol.TYPE_STATE
     private var lastState: NavigationState? = null
-    private var lastStateAt = 0L
+
+    private var pendingApp: AppUpdate? = null
+    private var lastApp: AppUpdate? = null
+
+    private var pendingTime: TimeUpdate? = null
+
+    private var pendingCall: CallUpdate? = null
+    private var lastCall: CallUpdate? = null
+    private var cmdEnableTried = false
+    private var lastCmdSeq = -1
+
+    private data class CallUpdate(val type: Int, val label: String)
+
+    private data class AppUpdate(val recording: Boolean, val journeyActive: Boolean)
+
+    private data class TimeUpdate(val epochSeconds: Long, val tzOffsetMinutes: Int)
 
     private val devices = LinkedHashMap<String, Device>()
 
@@ -102,7 +125,10 @@ object BleLink {
                 val manager = app.getSystemService(BluetoothManager::class.java)
                 adapter = manager?.adapter
             }
+            refreshAppState()
             refreshAvailability()
+            pump()
+            CallMonitor.start(app)
         }
     }
 
@@ -117,7 +143,10 @@ object BleLink {
                 val manager = app.getSystemService(BluetoothManager::class.java)
                 adapter = manager?.adapter
             }
+            refreshAppState()
             refreshAvailability()
+            pump()
+            CallMonitor.start(app)
         }
     }
 
@@ -130,6 +159,12 @@ object BleLink {
             closeGatt()
             pendingState = null
             lastState = null
+            pendingApp = null
+            lastApp = null
+            pendingCall = null
+            lastCall = null
+            cmdEnableTried = false
+            CallMonitor.stop()
             devices.clear()
             scanResults = emptyList()
             setStatus(Status(State.STOPPED))
@@ -197,6 +232,7 @@ object BleLink {
             handler.removeCallbacks(reconnect)
             stopScanInternal()
             if (forget) {
+                lastCall = null
                 appContext?.let {
                     prefs(it).edit().remove(KEY_ADDRESS).remove(KEY_NAME).apply()
                 }
@@ -204,6 +240,7 @@ object BleLink {
             closeGatt()
             pendingState = null
             lastState = null
+            pendingApp = null
             devices.clear()
             scanResults = emptyList()
             setStatus(Status(State.IDLE))
@@ -213,10 +250,14 @@ object BleLink {
     /** Called from the notification listener for a navigation post. */
     fun offerNotification(record: JSONObject) {
         if (record.optString("category") != "navigation") return
+        val iconSide = record.optJSONObject("largeIcon")
+            ?.optString("side")
+            ?.takeIf { it == "left" || it == "right" }
         val state = ManeuverClassifier.classify(
             title = record.optString("title"),
             subText = record.optString("subText"),
-            text = record.optString("text")
+            text = record.optString("text"),
+            iconSide = iconSide
         ) ?: return
         offerState(state)
     }
@@ -225,19 +266,48 @@ object BleLink {
         handler.post {
             if (!started) return@post
             lastState = state
-            lastStateAt = SystemClock.elapsedRealtime()
             pendingState = state
             pendingType = OrbitProtocol.TYPE_STATE
             pump()
         }
     }
 
-    /** Repeats the current state every 5 s so the display can detect a dead link. */
+    /** Recording and active-Maps state, sourced from LogStore/JourneyMonitor. */
+    fun offerAppState(recording: Boolean, journeyActive: Boolean) {
+        handler.post {
+            if (!started) return@post
+            val next = AppUpdate(recording, journeyActive)
+            if ((pendingApp ?: lastApp) == next) {
+                pump()
+                return@post
+            }
+            Log.i(TAG, "app state recording=$recording journey=$journeyActive")
+            lastApp = next
+            pendingApp = next
+            pump()
+        }
+    }
+
+    /** Called by CallMonitor with the phone's ringing/active/ended state. */
+    fun offerCall(type: Int, label: String) {
+        handler.post {
+            if (!started) return@post
+            val update = CallUpdate(type, label)
+            lastCall = if (type == OrbitProtocol.CALL_ENDED) null else update
+            pendingCall = update
+            pump()
+        }
+    }
+
+    /**
+     * Repeats the last navigation state every 5 s for as long as Maps still has
+     * an ongoing journey notification. That keeps the display on the last
+     * maneuver while Maps is quiet instead of marking it stale.
+     */
     fun sendHeartbeat() {
         handler.post {
             if (!started || status.state != State.CONNECTED) return@post
             val state = lastState ?: return@post
-            if (SystemClock.elapsedRealtime() - lastStateAt > FRESH_STATE_MS) return@post
             pendingState = state
             pendingType = OrbitProtocol.TYPE_HEARTBEAT
             pump()
@@ -248,11 +318,17 @@ object BleLink {
         handler.post {
             if (!started) return@post
             lastState = null
-            lastStateAt = 0L
             pendingState = NavigationState(Maneuver.NONE, navigating = false)
             pendingType = OrbitProtocol.TYPE_IDLE
             pump()
         }
+    }
+
+    private fun refreshAppState() {
+        val ctx = appContext ?: return
+        val next = AppUpdate(LogStore.isRecording(ctx), JourneyMonitor.isActive)
+        lastApp = next
+        pendingApp = next
     }
 
     fun hasPermissions(context: Context): Boolean = requiredPermissions().all {
@@ -375,14 +451,24 @@ object BleLink {
     @SuppressLint("MissingPermission")
     private fun closeGatt() {
         handler.removeCallbacks(writeTimeout)
+        handler.removeCallbacks(timeSyncRunnable)
         writeInFlight = false
         navCharacteristic = null
         statusCharacteristic = null
+        callCharacteristic = null
+        cmdCharacteristic = null
+        appCharacteristic = null
+        timeCharacteristic = null
+        cmdEnableTried = false
+        lastCmdSeq = -1
         val current = gatt
         gatt = null
         runCatching { current?.disconnect() }
         runCatching { current?.close() }
         pendingState = null
+        pendingCall = null
+        pendingApp = null
+        pendingTime = null
     }
 
     private fun fail(message: String) {
@@ -399,8 +485,22 @@ object BleLink {
     }
 
     private fun setStatus(next: Status) {
+        val previous = status
         status = next
-        Log.d(TAG, "state=${next.state} name=${next.deviceName} message=${next.message}")
+        if (previous.state != next.state ||
+            previous.deviceName != next.deviceName ||
+            previous.address != next.address ||
+            previous.message != next.message ||
+            previous.firmware != next.firmware ||
+            previous.batteryPercent != next.batteryPercent ||
+            previous.lastManeuver != next.lastManeuver
+        ) {
+            Log.d(
+                TAG,
+                "state=${next.state} name=${next.deviceName} message=${next.message} " +
+                    "fw=${next.firmware} battery=${next.batteryPercent}"
+            )
+        }
     }
 
     private fun prefs(context: Context) =
@@ -409,35 +509,106 @@ object BleLink {
     @SuppressLint("MissingPermission")
     private fun pump() {
         val g = gatt ?: return
-        val characteristic = navCharacteristic ?: return
         if (status.state != State.CONNECTED || writeInFlight) return
+
+        val call = pendingCall
+        if (call != null) {
+            pendingCall = null
+            val callChar = callCharacteristic
+            if (callChar != null) {
+                writeInFlight = true
+                val bytes = OrbitProtocol.encodeCall(call.type, call.label)
+                if (!writeValue(g, callChar, bytes)) {
+                    writeInFlight = false
+                    fail("Call write rejected")
+                    return
+                }
+                armWriteTimeout()
+                return
+            }
+            // Older firmware without the CALL characteristic: ignore it.
+        }
+
+        val app = pendingApp
+        if (app != null) {
+            pendingApp = null
+            val appChar = appCharacteristic
+            if (appChar != null) {
+                writeInFlight = true
+                val bytes = OrbitProtocol.encodeApp(
+                    app.recording,
+                    app.journeyActive,
+                    sequence.incrementAndGet()
+                )
+                if (!writeValue(g, appChar, bytes)) {
+                    writeInFlight = false
+                    fail("App state write rejected")
+                    return
+                }
+                armWriteTimeout()
+                return
+            }
+            // Older firmware without the APP characteristic: ignore it.
+        }
+
+        val time = pendingTime
+        if (time != null) {
+            pendingTime = null
+            val timeChar = timeCharacteristic
+            if (timeChar != null) {
+                writeInFlight = true
+                val bytes = OrbitProtocol.encodeTime(
+                    time.epochSeconds,
+                    time.tzOffsetMinutes
+                )
+                if (!writeValue(g, timeChar, bytes)) {
+                    writeInFlight = false
+                    fail("Time write rejected")
+                    return
+                }
+                armWriteTimeout()
+                return
+            }
+            // Older firmware without the TIME characteristic: ignore it.
+        }
+
         val state = pendingState ?: return
+        val characteristic = navCharacteristic ?: return
         val type = pendingType
         pendingState = null
         writeInFlight = true
 
         val bytes = OrbitProtocol.encodeNav(type, state, sequence.incrementAndGet())
-        val accepted = if (Build.VERSION.SDK_INT >= 33) {
-            g.writeCharacteristic(
-                characteristic,
-                bytes,
-                BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-            ) == BluetoothGatt.GATT_SUCCESS
-        } else {
-            @Suppress("DEPRECATION")
-            runCatching {
-                characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-                characteristic.value = bytes
-                g.writeCharacteristic(characteristic)
-            }.getOrDefault(false)
-        }
-
-        if (!accepted) {
+        if (!writeValue(g, characteristic, bytes)) {
             writeInFlight = false
             fail("Write rejected")
             return
         }
         setStatus(status.copy(lastManeuver = state.maneuver))
+        armWriteTimeout()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun writeValue(
+        g: BluetoothGatt,
+        characteristic: BluetoothGattCharacteristic,
+        bytes: ByteArray
+    ): Boolean = if (Build.VERSION.SDK_INT >= 33) {
+        g.writeCharacteristic(
+            characteristic,
+            bytes,
+            BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+        ) == BluetoothGatt.GATT_SUCCESS
+    } else {
+        @Suppress("DEPRECATION")
+        runCatching {
+            characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+            characteristic.value = bytes
+            g.writeCharacteristic(characteristic)
+        }.getOrDefault(false)
+    }
+
+    private fun armWriteTimeout() {
         handler.removeCallbacks(writeTimeout)
         handler.postDelayed(writeTimeout, WRITE_TIMEOUT_MS)
     }
@@ -452,22 +623,75 @@ object BleLink {
         )
     }
 
+    private fun handleCommand(value: ByteArray) {
+        val frame = OrbitProtocol.decodeCmd(value) ?: return
+        if (frame.seq == lastCmdSeq) return
+        lastCmdSeq = frame.seq
+        if (frame.command == OrbitProtocol.CMD_DROP_CALL) {
+            val context = appContext ?: return
+            val dropped = CallController.dropCall(context)
+            Log.i(TAG, "display button drop call seq=${frame.seq} dropped=$dropped")
+        }
+    }
+
     @SuppressLint("MissingPermission")
-    private fun enableStatusNotifications(g: BluetoothGatt) {
-        val characteristic = statusCharacteristic ?: return
+    private fun enableNotifications(
+        g: BluetoothGatt,
+        characteristic: BluetoothGattCharacteristic,
+        indications: Boolean
+    ): Boolean {
         runCatching { g.setCharacteristicNotification(characteristic, true) }
-        val descriptor = characteristic.getDescriptor(OrbitProtocol.CCCD_UUID) ?: return
-        if (Build.VERSION.SDK_INT >= 33) {
+        val descriptor = characteristic.getDescriptor(OrbitProtocol.CCCD_UUID) ?: return false
+        val value = if (indications) {
+            BluetoothGattDescriptor.ENABLE_INDICATION_VALUE
+        } else {
+            BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+        }
+        return if (Build.VERSION.SDK_INT >= 33) {
             runCatching {
-                g.writeDescriptor(descriptor, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
-            }
+                g.writeDescriptor(descriptor, value) == BluetoothGatt.GATT_SUCCESS
+            }.getOrDefault(false)
         } else {
             @Suppress("DEPRECATION")
             runCatching {
-                descriptor.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                descriptor.value = value
                 g.writeDescriptor(descriptor)
-            }
+            }.getOrDefault(false)
         }
+    }
+
+    private fun enableCmdOrFinish(g: BluetoothGatt) {
+        if (g !== gatt) return
+        val cmd = cmdCharacteristic
+        if (!cmdEnableTried && cmd != null) {
+            cmdEnableTried = true
+            if (enableNotifications(g, cmd, indications = true)) return
+        }
+        finishDiscovery(g)
+    }
+
+    private fun finishDiscovery(g: BluetoothGatt) {
+        if (g !== gatt) return
+        setStatus(
+            Status(
+                State.CONNECTED,
+                deviceName = status.deviceName,
+                address = g.device.address
+            )
+        )
+        refreshAppState()
+        queueTimeSync()
+        handler.removeCallbacks(timeSyncRunnable)
+        handler.postDelayed(timeSyncRunnable, TIME_SYNC_MS)
+        if (lastCall != null && pendingCall == null) pendingCall = lastCall
+        val app = lastApp
+        if (app?.recording == true && app.journeyActive && lastState != null &&
+            pendingState == null
+        ) {
+            pendingState = lastState
+            pendingType = OrbitProtocol.TYPE_HEARTBEAT
+        }
+        pump()
     }
 
     private val stopScanRunnable = Runnable {
@@ -486,6 +710,23 @@ object BleLink {
         if (!started || manualDisconnect) return@Runnable
         if (gatt != null || connecting || scanning) return@Runnable
         autoConnect()
+    }
+
+    private fun queueTimeSync() {
+        val nowMs = System.currentTimeMillis()
+        pendingTime = TimeUpdate(
+            epochSeconds = nowMs / 1000L,
+            tzOffsetMinutes = TimeZone.getDefault().getOffset(nowMs) / 60_000
+        )
+    }
+
+    private val timeSyncRunnable = object : Runnable {
+        override fun run() {
+            if (!started || gatt == null || status.state != State.CONNECTED) return
+            queueTimeSync()
+            pump()
+            handler.postDelayed(this, TIME_SYNC_MS)
+        }
     }
 
     private val writeTimeout = Runnable {
@@ -557,25 +798,25 @@ object BleLink {
                     fail("Orbit service missing")
                     return@post
                 }
-                navCharacteristic = service.getCharacteristic(OrbitProtocol.NAV_UUID)
-                statusCharacteristic = service.getCharacteristic(OrbitProtocol.STATUS_UUID)
-                if (navCharacteristic == null || statusCharacteristic == null) {
+                val nav = service.getCharacteristic(OrbitProtocol.NAV_UUID)
+                val statusChar = service.getCharacteristic(OrbitProtocol.STATUS_UUID)
+                navCharacteristic = nav
+                statusCharacteristic = statusChar
+                callCharacteristic = service.getCharacteristic(OrbitProtocol.CALL_UUID)
+                cmdCharacteristic = service.getCharacteristic(OrbitProtocol.CMD_UUID)
+                appCharacteristic = service.getCharacteristic(OrbitProtocol.APP_UUID)
+                timeCharacteristic = service.getCharacteristic(OrbitProtocol.TIME_UUID)
+                if (nav == null || statusChar == null) {
                     fail("Orbit characteristics missing")
                     return@post
                 }
                 runCatching {
                     g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
                 }
-                enableStatusNotifications(g)
-                setStatus(
-                    Status(
-                        State.CONNECTED,
-                        deviceName = this@BleLink.status.deviceName,
-                        address = g.device.address
-                    )
-                )
-                runCatching { g.readCharacteristic(statusCharacteristic) }
-                pump()
+                cmdEnableTried = false
+                if (!enableNotifications(g, statusChar, indications = false)) {
+                    enableCmdOrFinish(g)
+                }
             }
         }
 
@@ -586,7 +827,10 @@ object BleLink {
         ) {
             handler.post {
                 if (g !== gatt) return@post
-                if (characteristic.uuid != OrbitProtocol.NAV_UUID) return@post
+                if (characteristic.uuid != OrbitProtocol.NAV_UUID &&
+                    characteristic.uuid != OrbitProtocol.CALL_UUID &&
+                    characteristic.uuid != OrbitProtocol.APP_UUID &&
+                    characteristic.uuid != OrbitProtocol.TIME_UUID) return@post
                 handler.removeCallbacks(writeTimeout)
                 writeInFlight = false
                 if (status != BluetoothGatt.GATT_SUCCESS) {
@@ -597,6 +841,20 @@ object BleLink {
             }
         }
 
+        override fun onDescriptorWrite(
+            g: BluetoothGatt,
+            descriptor: BluetoothGattDescriptor,
+            status: Int
+        ) {
+            handler.post {
+                if (g !== gatt) return@post
+                when (descriptor.characteristic?.uuid) {
+                    OrbitProtocol.STATUS_UUID -> enableCmdOrFinish(g)
+                    OrbitProtocol.CMD_UUID -> finishDiscovery(g)
+                }
+            }
+        }
+
         override fun onCharacteristicChanged(
             g: BluetoothGatt,
             characteristic: BluetoothGattCharacteristic,
@@ -604,7 +862,10 @@ object BleLink {
         ) {
             handler.post {
                 if (g !== gatt) return@post
-                if (characteristic.uuid == OrbitProtocol.STATUS_UUID) handleStatus(value)
+                when (characteristic.uuid) {
+                    OrbitProtocol.STATUS_UUID -> handleStatus(value)
+                    OrbitProtocol.CMD_UUID -> handleCommand(value)
+                }
             }
         }
 
@@ -616,7 +877,10 @@ object BleLink {
             val value = characteristic.value ?: return
             handler.post {
                 if (g !== gatt) return@post
-                if (characteristic.uuid == OrbitProtocol.STATUS_UUID) handleStatus(value)
+                when (characteristic.uuid) {
+                    OrbitProtocol.STATUS_UUID -> handleStatus(value)
+                    OrbitProtocol.CMD_UUID -> handleCommand(value)
+                }
             }
         }
     }

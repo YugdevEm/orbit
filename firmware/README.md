@@ -1,9 +1,15 @@
 # Orbit firmware
 
-ESP32-S3 SuperMini firmware for the handlebar display. This build covers
-**step 3** (blink, BLE advertising, connect with nRF Connect) and **step 5**
-(NAV write characteristic + STATUS notify) of the plan. The GC9A01 render
-(step 4) is not here yet; the serial log is the display for now.
+ESP32-S3 SuperMini firmware for the handlebar display. Firmware `0.1.7` covers
+**step 3** (blink, BLE advertising, connect with nRF Connect), **step 4**
+(GC9A01 render of the maneuver), **step 5** (NAV write characteristic + STATUS
+notify), app-state screens (`APP` recording/journey flags), calls (CALL overlay
++ CMD drop command) and the physical button. It also adds long-ETA formatting,
+scaled amber maneuver glyphs, the always-on battery badge, the ORBIT boot
+animation, typed status screens, glyph morphing, the double-press local clock
+synced by `TIME`, and battery percent in `STATUS` (when a divider is wired).
+The serial log still mirrors every frame, so a panel problem is never a blind
+spot.
 
 The wire contract lives in [`../docs/ble-protocol.md`](../docs/ble-protocol.md)
 and is mirrored in [`include/orbit_protocol.h`](include/orbit_protocol.h) and
@@ -15,15 +21,60 @@ and is mirrored in [`include/orbit_protocol.h`](include/orbit_protocol.h) and
   central is connected.
 - Advertises as `Orbit-XXXX` (last two bytes of the BLE MAC) with the Orbit
   128-bit service UUID in the advertising packet.
-- Accepts a 13-byte NAV write and prints the decoded frame over USB serial.
+- Accepts a 13-byte NAV write, prints the decoded frame over USB serial, and
+  draws the maneuver on the GC9A01 (amber glyph scaled to 78%, direction label,
+  turn distance, and ETA on separate lines; ring green while linked / amber
+  once frames stop for 8 s). ETA below 60 min stays `ETA 45 MIN`; 60 min or
+  more uses combined `ETA 1HR 40M`.
+- Shows a battery badge (`BAT 82%` or `BAT --%` when unreadable) at the top of
+  every screen while the device is on, including NAV and the call overlay.
+  It turns amber at 20% and red at 10%.
+- Accepts an 8-byte APP write (recording on/off + active Maps journey) and
+  shows `START RECORDING / IN ORBIT APP` while recording is off,
+  `START JOURNEY / IN GOOGLE MAPS` while recording is on with no active Maps
+  journey, or `JOURNEY ACTIVE / WAITING FOR MAPS` until the first NAV frame.
+  Status text types on character by character when a status screen appears.
+  During an active journey a quiet Maps notification keeps the last navigation
+  frame on screen with a green ring; cancelling the journey clears it.
+- When the maneuver changes mid-route, the old glyph morphs into the new one
+  over ~280 ms (strokes, arrowheads and angles interpolate) instead of being
+  swapped instantly; a new frame arriving mid-morph blends from the current
+  in-between shape.
+- Accepts an 8-byte TIME write (UTC epoch seconds + phone UTC offset) and keeps
+  the clock ticking locally. Double press toggles a `LOCAL TIME` screen with
+  `HH:MM:SS` and the battery badge; double press again returns to the current
+  maps/status screen. A call overlay still overrides the clock.
+- Accepts a 20-byte CALL write (ringing / active / ended + caller label) and
+  shows a full-screen call overlay with the caller label and
+  `SHORT PRESS: DECLINE`; ending the call restores the current navigation or
+  status screen.
+- Boot animation: `ORBIT` letters pop in one at a time in white then settle to
+  amber, a short underline sweeps in, and the version appears before the ~3 s
+  splash changes to `WAITING / FOR PHONE` if no app has connected; APP/NAV data
+  switches the screen as soon as it arrives.
 - Sends an 8-byte STATUS notify after each frame and every 2 s, once the
-  client has subscribed.
-- Logs the MTU, pairing result, bond/encryption state, and a readable
-  disconnect reason.
-- Prints a `stale` line when no frame has arrived for 5 s.
+  client has subscribed. Byte 4 carries measured battery percent (or `0xFF`
+  unknown); the STATUS flags set bit3 when a valid reading is <= 15%.
+- Exposes an 8-byte CMD indicate characteristic for the button's drop-call
+  command.
+- Handles the physical button: short press during a call sends `CMD drop`
+  immediately; double press toggles the local clock screen (two short presses
+  within 350 ms); long press turns the display off (deep sleep), and a long
+  press while off wakes it. Releasing after a short press while off returns to
+  sleep.
+- Logs the LCD init result, the MTU, pairing result, bond/encryption state,
+  and a readable disconnect reason.
+- Prints a `stale` line when no frame has arrived for 8 s.
 - Restarts advertising when the phone disconnects.
 - `b` + Enter in the serial monitor erases stored bonds (they live in NVS and
   survive reflashing).
+- `n` + Enter steps through every maneuver glyph on the panel, `q` returns to
+  live frames. See "Icon check" below.
+- `c` + Enter toggles a simulated ringing call (`TEST CALLER`), so the call
+  overlay and restore path can be checked without a real call. `d` + Enter
+  simulates a short button press (sends CMD drop only while a call is active).
+  `k` + Enter toggles the clock screen and `t` + Enter sets a test time of
+  `12:34:56` for checking the clock without the phone app.
 
 ## Build and flash
 
@@ -99,25 +150,92 @@ the phone and reconnect.
    [nav] #1 type=1 maneuver=0x03(right) flags=0x01 dist=650 eta=14 seq=1
    ```
 
-5. Subscribe to `STATUS` (`...0002`). It notifies `01 00 01 01 FF 01 00 00`
-   (protocol 1, firmware 0.1, ready, battery unknown, last seq 1).
+5. Subscribe to `STATUS` (`...0002`). It notifies `01 00 06 01 FF 01 00 00`
+   (protocol 1, firmware 0.1.7, ready, battery unknown, last seq 1). With a
+   valid battery divider reading, byte 4 is `00`..`64` (0–100%) instead of
+   `FF`, and byte 3 sets `0x08` when the reading is <= 15%.
+6. To test the status screens, write 8 bytes to `APP` (`...0006`):
+   - recording off: `4F 01 00 00 01 00 00 00` → `START RECORDING / IN ORBIT APP`
+   - recording on, no journey: `4F 01 01 00 02 00 00 00` → `START JOURNEY / IN GOOGLE MAPS`
+   - recording on, journey active: `4F 01 03 00 03 00 00 00` → keeps the latest
+     navigation screen (or `JOURNEY ACTIVE / WAITING FOR MAPS` before NAV).
+   The monitor prints `[app] recording=... journey=... flags=... seq=...`.
+7. To test the call overlay, write 20 bytes to `CALL` (`...0004`), for example
+   ringing with label `Asha Rao`:
+   `4F 01 01 08 41 73 68 61 20 52 61 6F 00 00 00 00 00 00 00 00`.
+   The panel switches to the call screen. Write `4F 01 03 00` followed by 16
+   zero bytes to end it and restore navigation (or the current status screen).
+8. Subscribe to `CMD` (`...0005`) indications, then press the physical button
+   during a call; the monitor prints `[btn] drop call -> CMD seq=1 (...)` and
+   nRF Connect receives `4F 01 01 00 01 00 00 00`.
+
+## Icon check without Maps
+
+You do not need a navigation session to review the glyphs:
+
+- `n` + Enter draws the next maneuver icon (`STRAIGHT`, `LEFT`, `RIGHT`,
+  `SLIGHT LEFT`, `SLIGHT RIGHT`, `SHARP LEFT`, `SHARP RIGHT`, `U-TURN`,
+  `U-TURN LEFT`, `U-TURN RIGHT`, `ROUNDABOUT 1..3`, `ROUNDABOUT`, `MERGE`,
+  `KEEP LEFT`, `KEEP RIGHT`, `ON RAMP`, `EXIT`, `ARRIVED`, `REROUTING`,
+  `OFF ROUTE`, `STARTING`, `DESTINATION`). The serial log names the code and
+  text.
+- `q` + Enter stops previewing and returns the panel to live frames.
+
+How they are drawn (`src/display.cpp`):
+
+| Maneuver | Glyph |
+|---|---|
+| straight, start | arrow up |
+| left / right | L-shaped arrow, elbow then head to the side |
+| slight left / right | arrow up, tilted ±30° |
+| sharp left / right | arrow tilted ±120° (back and to the side) |
+| U-turn, side unknown | U shape bending right, arrowhead coming back down (left-hand traffic) |
+| U-turn left / right | U shape bent to the side Maps showed, arrowhead on the return arm |
+| roundabout 1/2/3, other | ring with an exit arrow and the exit number inside |
+| merge, highway entrance | straight arrow with a lane joining from the right |
+| fork / keep left-right | straight arrow with the other lane branching away |
+| highway exit | straight arrow peeling off (left, left-hand traffic) |
+| arrive, destination | target ring |
+| rerouting | circular arrow |
+| off route | cross |
+
+The phone usually knows which way a U-turn bends: Maps omits it from the
+title but mirrors the large icon, so the app sends `0x17` (left) or `0x18`
+(right). When the icon cannot be read it sends generic `0x08`, and
+`LEFT_HAND_TRAFFIC` in `src/display.cpp` picks the default (right for India).
+The same constant sets the highway-exit side. Set it to `false` for right-hand
+traffic and both defaults flip.
 
 ## Serial log
 
 ```
-Orbit display firmware 0.1.1
+Orbit display firmware 0.1.7
+[lcd] GC9A01 ready (SCLK 12, MOSI 11, CS 10, DC 9, RST 8)
 [ble] advertising as Orbit-A1B2
 [ble] service 4f524249-5400-4f52-4249-540000000000
 [ble] use nRF Connect or the Orbit app, not Android Settings
 [ble] write 13 bytes to NAV; status is notified on ...0002
+[ble] write 20 bytes to CALL ...0004; CMD ...0005 indicates button events
+[ble] write 8 bytes to APP ...0006 (recording + active Maps journey)
+[ble] write 8 bytes to TIME ...0007 (UTC epoch seconds + UTC offset minutes)
 [ble] press 'b' + Enter in this monitor to erase stored bonds
 [ble] central connected: 44:13:56:18:2c:5a (MTU 23, bonded=0, encrypted=0)
-[nav] #1 type=1 maneuver=0x03(right) flags=0x01 dist=650 eta=14 seq=1
+[app] recording=1 journey=1 flags=0x03 seq=1
+[time] epoch=1700000000 tz=330 min
+[nav] #1 type=1 maneuver=0x03(right) flags=0x01 dist=650 eta=14 seq=2
+[app] recording=1 journey=0 flags=0x01 seq=3
+[nav] #2 type=3 maneuver=0x00(none) flags=0x00 dist=65535 eta=65535 seq=4
+[bat] 4.08 V 86% (pin 2040 mV, spread 3 mV)
+[call] state=ringing labelLen=8 label="Asha Rao"
+[btn] short press during call
+[btn] drop call -> CMD seq=1 (OK)
+[call] state=ended labelLen=0 label=""
 [ble] MTU now 247 for 44:13:56:18:2c:5a
-[nav] stale: no frame for 5001 ms (last seq 1)
 ```
 
-## Wiring (for step 4, not used yet)
+## Wiring (used by step 4)
+
+### GC9A01 display
 
 GC9A01 7-pin SPI module to the ESP32-S3 SuperMini:
 
@@ -132,11 +250,94 @@ GC9A01 7-pin SPI module to the ESP32-S3 SuperMini:
 | RST | GPIO 8 | |
 | BLK | 3V3 | most 7-pin modules have no dimming pin |
 
-These are the default pins used by the common `TFT_eSPI` GC9A01 setup; confirm
-against your module's silkscreen before soldering. The display is 240×240.
+The pins live in `src/display.cpp`; the panel is driven with
+[Arduino_GFX](https://github.com/moononournation/Arduino_GFX), which takes the
+wiring in code, so there is no `User_Setup` file to edit. The display is
+240×240.
+
+### Battery voltage sense (GPIO 1)
+
+The SuperMini exposes `BATTERY+` / `BATTERY-` pads and a battery LED, but the
+pinout diagram does not show a built-in battery-voltage divider to any GPIO.
+Add one externally:
+
+- `BATTERY+` → 10 kΩ → **GPIO 1** → 10 kΩ → `BATTERY-` / GND
+- Optional 100 nF from GPIO 1 to GND for a cleaner ADC reading.
+- GPIO is configured by `-DORBIT_BATTERY_ADC_PIN=1` and
+  `-DORBIT_BATTERY_DIVIDER=2.0f` in `platformio.ini`. GPIO 1 is free on this
+  build (display uses 8–12, button 4, LED 48).
+- The divider draws about 0.21 mA at 4.2 V (negligible against a 450 mAh cell)
+  and scales 4.2 V to 2.1 V, inside the ESP32-S3 ADC range with `ADC_11db`.
+- Percentage follows a typical 1S Li-ion voltage curve (4.2 V = 100%, 3.0 V =
+  0%), not the 450 mAh capacity directly. The capacity sets runtime, not
+  state-of-charge percentage. Percentage is only as accurate as the cell curve
+  and divider; treat it as an estimate.
+- For a 450 mAh cell, 1C is 450 mA and 0.5C is 225 mA (roughly 1 h and 2 h to
+  charge from empty, ignoring CV taper). Keep the charger at or below 1C.
+- Until the divider is wired, leave it disabled with
+  `-DORBIT_BATTERY_ADC_PIN=-1` or expect `BAT --%` / an unconnected-input
+  reading. The serial monitor prints `[bat]` when the reading is first valid,
+  changes percent, or every 60 s.
+- **USB-C charging:** the board has `BATTERY+`/`BATTERY-` pads and a
+  `BATTERY LED`, which strongly suggests an onboard charger fed from USB-C, but
+  the pinout diagram has no schematic and no charge-status GPIO. Verify charge
+  current with a 450 mAh cell before relying on it indoors/unattended, and do
+  not assume the firmware can report "charging" (STATUS bit2 stays clear).
+
+### Physical button
+
+Wire a momentary push button between **GPIO 4** and **GND** (the firmware
+enables the internal pull-up; no external resistor needed). Set
+`-DORBIT_BUTTON_PIN=<gpio>` in `platformio.ini` if a different free pin is used;
+it must be an RTC GPIO (0–21) for deep-sleep wake. Do not use the strapping
+pins 0/3/45/46 if boot behaviour matters; GPIO 4 is free on the SuperMini after
+the GC9A01 pins (8–12) and LED (48).
+
+- **Short press** (<1.2 s): while a call overlay is active, sends `CMD drop`
+  immediately; otherwise resolves as a single click after the 350 ms
+  double-press window and is ignored.
+- **Double press** (two short presses within 350 ms): toggles the local clock
+  screen (`LOCAL TIME`, `HH:MM:SS`); double press again returns to the current
+  maps/status screen. Calls still override the clock, and a short press during
+  a call still drops it.
+- **Long press** (≥1.2 s): while ON, puts the panel into `displayOff()` and the
+  ESP32 into deep sleep; while OFF, wakes on press and stays ON only if held for
+  the same 1.2 s. Releasing earlier returns to deep sleep.
+- **Power caveat**: with `BLK` tied to 3V3, `displayOff()` puts the controller
+  to sleep but the backlight circuit is still powered and the glass may remain
+  faintly lit. Deep sleep drops the ESP32 but not the panel supply. True
+  zero-current OFF needs a hardware power latch/MOSFET on the panel supply;
+  the button logic is ready for it.
+
+### "Backlight is on but the screen is blank"
+
+That was firmware 0.1.1: it had no display driver, so the panel was never
+initialised. 0.1.2 onward prints `[lcd] GC9A01 ready` at boot and paints the
+splash, then `WAITING FOR PHONE`.
+
+If a 0.1.2+ build still shows nothing:
+
+1. Check the boot log for `[lcd] GC9A01 init FAILED`.
+2. SCL/SDA are the panel's SPI clock/data — `SCL → GPIO 12`, `SDA → GPIO 11`.
+   Swapping them gives a lit but blank panel.
+3. A lit but **white** screen usually means the module needs inverted colours:
+   call `gfx->invertDisplay(true)` after `begin()` in `src/display.cpp`.
+4. Power the module from **3V3**, not 5 V, and keep the ground shared with the
+   ESP32.
 
 ## Next steps
 
-1. Step 4: draw a fixed arrow on the GC9A01 with `TFT_eSPI` or `esp_lcd`.
-2. Render the NAV maneuver enum instead of the serial log.
-3. Step 8: bonding (LE Secure Connections) and the pairing button.
+1. Hardware: build the 10k/10k divider from `BATTERY+` to GPIO1 and verify the
+   `BAT %` badge and STATUS byte 4 against a multimeter.
+2. Confirm whether the SuperMini's USB-C charger is safe for the 450 mAh LiPo
+   and measure its charge current; charging status is not readable in firmware.
+3. Ride test: confirm the arrow/distance track real Maps maneuvers, the scaled
+   amber glyph clears the direction label, and long ETA shows `ETA 1HR 40M`.
+4. Real-call test: verify the caller label on the OnePlus CPH2723 and that the
+   app's `ANSWER_PHONE_CALLS` permission allows `TelecomManager.endCall()`.
+5. Wire the button and decide whether to add a panel power latch for true OFF
+   (deep sleep alone does not cut the 3V3 backlight).
+6. Verify the new status screens on the mounted display: recording off, no
+   journey, quiet ongoing journey, and cancel journey restoring `START JOURNEY`.
+7. Step 8: bonding (LE Secure Connections) and the pairing button.
+8. PWM the BLK pin for night dimming once the panel is on a free GPIO.

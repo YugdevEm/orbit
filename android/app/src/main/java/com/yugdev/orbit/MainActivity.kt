@@ -30,6 +30,8 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updatePadding
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.yugdev.orbit.ble.BleLink
+import com.yugdev.orbit.call.CallController
+import com.yugdev.orbit.call.CallMonitor
 import com.yugdev.orbit.capture.LogStore
 import com.yugdev.orbit.databinding.ActivityMainBinding
 import com.yugdev.orbit.ui.LogAdapter
@@ -44,7 +46,14 @@ class MainActivity : AppCompatActivity() {
     private var lastVersion = -1
 
     private val notificationPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+            requestCallPermissionsIfNeeded()
+        }
+
+    private val callPermissions =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+            if (grants.values.any { it }) BleLink.start(this)
+        }
 
     private var pickerShown = false
 
@@ -96,11 +105,25 @@ class MainActivity : AppCompatActivity() {
             ) != PackageManager.PERMISSION_GRANTED
         ) {
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            requestCallPermissionsIfNeeded()
         }
 
         if (BleLink.hasPermissions(this)) {
             BleLink.start(this)
         }
+    }
+
+    private fun requestCallPermissionsIfNeeded() {
+        val missing = buildList {
+            if (!CallMonitor.hasPermission(this@MainActivity)) {
+                add(Manifest.permission.READ_PHONE_STATE)
+            }
+            if (!CallController.hasDropPermission(this@MainActivity)) {
+                add(Manifest.permission.ANSWER_PHONE_CALLS)
+            }
+        }
+        if (missing.isNotEmpty()) callPermissions.launch(missing.toTypedArray())
     }
 
     override fun onResume() {

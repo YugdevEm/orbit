@@ -27,7 +27,13 @@ enum class Maneuver(val code: Int, val label: String) {
     REROUTING(0x13, "rerouting"),
     OFF_ROUTE(0x14, "off route"),
     START_NAVIGATION(0x15, "start navigation"),
-    DESTINATION(0x16, "destination");
+    DESTINATION(0x16, "destination"),
+
+    // Google Maps does not name the U-turn direction in the notification
+    // text. When the mirrored large icon can be read, send the exact side;
+    // otherwise U_TURN (0x08) lets the display use its traffic-side default.
+    U_TURN_LEFT(0x17, "u-turn left"),
+    U_TURN_RIGHT(0x18, "u-turn right");
 
     companion object {
         fun fromCode(code: Int): Maneuver = entries.firstOrNull { it.code == code } ?: NONE
