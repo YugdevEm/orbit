@@ -180,6 +180,11 @@ object NotificationDumper {
                 o.put("sha256", info.sha256)
                 o.put("hash", info.dhash)
                 o.put("file", info.fileName)
+                if (source == "large") {
+                    // Maps mirrors this glyph for left/right U-turns; keep the
+                    // reading in the log so a doubtful case can be audited.
+                    o.put("side", ManeuverIcon.side(bitmap) ?: JSONObject.NULL)
+                }
             }
         }.onFailure {
             o.put("error", it.javaClass.simpleName)

@@ -11,8 +11,8 @@ android {
         applicationId = "com.yugdev.orbit"
         minSdk = 28
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 7
+        versionName = "0.3.4"
     }
 
     buildTypes {

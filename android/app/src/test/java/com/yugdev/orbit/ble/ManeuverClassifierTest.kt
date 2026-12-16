@@ -98,6 +98,30 @@ class ManeuverClassifierTest {
     }
 
     @Test
+    fun uTurnUsesMirroredIconSide() {
+        val left = ManeuverClassifier.classify(
+            "200 m · Make a U-turn",
+            iconSide = "left"
+        )!!
+        val right = ManeuverClassifier.classify(
+            "200 m · Make a U-turn",
+            iconSide = "right"
+        )!!
+        assertEquals(Maneuver.U_TURN_LEFT, left.maneuver)
+        assertEquals(Maneuver.U_TURN_RIGHT, right.maneuver)
+        assertEquals(200, right.distanceMeters)
+    }
+
+    @Test
+    fun iconSideDoesNotChangeOtherManeuvers() {
+        val state = ManeuverClassifier.classify(
+            "130 m · Turn right onto MG Road",
+            iconSide = "left"
+        )!!
+        assertEquals(Maneuver.RIGHT, state.maneuver)
+    }
+
+    @Test
     fun forkAndMerge() {
         assertEquals(Maneuver.FORK_LEFT, ManeuverClassifier.classify("Keep left onto X")!!.maneuver)
         assertEquals(Maneuver.MERGE, ManeuverClassifier.classify("Merge onto NH 66")!!.maneuver)

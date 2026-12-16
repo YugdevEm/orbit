@@ -5,9 +5,10 @@ import java.util.Locale
 
 /**
  * Turns a Google Maps navigation notification into the compact state the
- * display needs. Classification uses the notification `title`, never the icon:
+ * display needs. Classification uses the notification `title`; the icon is
+ * only consulted for the one thing the title omits: which way a U-turn bends.
  * Maps reuses the straight-arrow glyph for both "Continue straight" and
- * "Turn right to stay on ...".
+ * "Turn right to stay on ...", so the icon must not drive the main maneuver.
  */
 object ManeuverClassifier {
 
@@ -32,7 +33,12 @@ object ManeuverClassifier {
         title: String?,
         subText: String? = null,
         text: String? = null,
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        /**
+         * `"left"` or `"right"` when the notification's mirrored large icon
+         * reveals the U-turn direction; null when it cannot be read.
+         */
+        iconSide: String? = null
     ): NavigationState? {
         val raw = title?.trim().orEmpty()
         if (raw.isEmpty()) return null
@@ -46,7 +52,7 @@ object ManeuverClassifier {
         }
 
         val lower = instruction.lowercase(Locale.ROOT)
-        val maneuver = maneuverFor(lower, distance)
+        val maneuver = maneuverFor(lower, distance, iconSide)
         val eta = etaMinutes(subText, nowMillis)
         val finalDistance = if (maneuver == Maneuver.ARRIVE) 0 else distance
 
@@ -58,7 +64,7 @@ object ManeuverClassifier {
         )
     }
 
-    private fun maneuverFor(lower: String, distance: Int): Maneuver {
+    private fun maneuverFor(lower: String, distance: Int, iconSide: String?): Maneuver {
         if (lower.startsWith("arriv") || lower.contains("you have arrived")) {
             return Maneuver.ARRIVE
         }
@@ -81,7 +87,11 @@ object ManeuverClassifier {
         }
 
         if (lower.contains("u-turn") || lower.contains("u turn") || lower.contains("uturn")) {
-            return Maneuver.U_TURN
+            return when (iconSide) {
+                "left" -> Maneuver.U_TURN_LEFT
+                "right" -> Maneuver.U_TURN_RIGHT
+                else -> Maneuver.U_TURN
+            }
         }
         if (lower.contains("slight left") || lower.contains("bear left")) return Maneuver.SLIGHT_LEFT
         if (lower.contains("slight right") || lower.contains("bear right")) return Maneuver.SLIGHT_RIGHT

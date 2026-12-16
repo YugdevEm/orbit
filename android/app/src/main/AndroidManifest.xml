@@ -9,6 +9,11 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
+    <!-- Call overlay: READ_PHONE_STATE observes ringing/offhook/idle; -->
+    <!-- ANSWER_PHONE_CALLS lets the display's button end the current call. -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
+
     <!-- BLE display link: the phone is the GATT client, so it scans and connects. -->
     <uses-feature
         android:name="android.hardware.bluetooth_le"

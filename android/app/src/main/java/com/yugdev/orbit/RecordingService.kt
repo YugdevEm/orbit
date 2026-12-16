@@ -23,6 +23,7 @@ import androidx.core.content.ContextCompat
 import com.yugdev.orbit.ble.BleLink
 import com.yugdev.orbit.capture.LogStore
 import com.yugdev.orbit.capture.SilentAudio
+import com.yugdev.orbit.journey.JourneyMonitor
 import org.json.JSONObject
 
 /**
@@ -56,6 +57,9 @@ class RecordingService : Service() {
             if (wakeLock?.isHeld != true) acquireWakeLock()
             applyAudioPreference()
             LogStore.appendDiagnostic(this@RecordingService, heartbeatRecord())
+            // Reconcile with the notification centre in case an OEM skipped a
+            // post/remove callback while the screen was off.
+            LoggerService.syncJourney()
             BleLink.sendHeartbeat()
             handler.postDelayed(this, HEARTBEAT_MS)
         }
@@ -74,8 +78,9 @@ class RecordingService : Service() {
 
         return when (intent?.action) {
             ACTION_STOP -> {
-                BleLink.sendIdle()
                 LogStore.stopSession(this)
+                BleLink.offerAppState(false, JourneyMonitor.isActive)
+                BleLink.sendIdle()
                 stopKeepAlive()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -92,6 +97,11 @@ class RecordingService : Service() {
                 acquireWakeLock()
                 applyAudioPreference()
                 BleLink.resume(this)
+                LoggerService.captureActive()
+                BleLink.offerAppState(
+                    LogStore.isRecording(this),
+                    JourneyMonitor.isActive
+                )
                 registerScreenReceiver()
                 handler.removeCallbacks(heartbeat)
                 handler.post(heartbeat)
