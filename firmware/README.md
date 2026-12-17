@@ -1,6 +1,6 @@
 # Orbit firmware
 
-ESP32-S3 SuperMini firmware for the handlebar display. Firmware `0.1.7` covers
+ESP32-S3 SuperMini firmware for the handlebar display. Firmware `0.1.8` covers
 **step 3** (blink, BLE advertising, connect with nRF Connect), **step 4**
 (GC9A01 render of the maneuver), **step 5** (NAV write characteristic + STATUS
 notify), app-state screens (`APP` recording/journey flags), calls (CALL overlay
@@ -23,9 +23,12 @@ and is mirrored in [`include/orbit_protocol.h`](include/orbit_protocol.h) and
   128-bit service UUID in the advertising packet.
 - Accepts a 13-byte NAV write, prints the decoded frame over USB serial, and
   draws the maneuver on the GC9A01 (amber glyph scaled to 78%, direction label,
-  turn distance, and ETA on separate lines; ring green while linked / amber
-  once frames stop for 8 s). ETA below 60 min stays `ETA 45 MIN`; 60 min or
-  more uses combined `ETA 1HR 40M`.
+  turn distance, and ETA on separate lines). ETA below 60 min stays
+  `ETA 45 MIN`; 60 min or more uses combined `ETA 1HR 40M`.
+- Draws the outer ring as a battery gauge on every screen: starts at 12 o'clock
+  and fills clockwise to the measured percentage, leaving the black gap for the
+  remainder (100% closes the circle). Green above 70%, orange 25–70%, red below
+  25%; unknown battery clears the ring. This replaces the old link/stale ring.
 - Shows a battery badge (`BAT 82%` or `BAT --%` when unreadable) at the top of
   every screen while the device is on, including NAV and the call overlay.
   It turns amber at 20% and red at 10%.
@@ -35,15 +38,16 @@ and is mirrored in [`include/orbit_protocol.h`](include/orbit_protocol.h) and
   journey, or `JOURNEY ACTIVE / WAITING FOR MAPS` until the first NAV frame.
   Status text types on character by character when a status screen appears.
   During an active journey a quiet Maps notification keeps the last navigation
-  frame on screen with a green ring; cancelling the journey clears it.
+  frame on screen; cancelling the journey clears it.
 - When the maneuver changes mid-route, the old glyph morphs into the new one
   over ~280 ms (strokes, arrowheads and angles interpolate) instead of being
   swapped instantly; a new frame arriving mid-morph blends from the current
   in-between shape.
 - Accepts an 8-byte TIME write (UTC epoch seconds + phone UTC offset) and keeps
   the clock ticking locally. Double press toggles a `LOCAL TIME` screen with
-  `HH:MM:SS` and the battery badge; double press again returns to the current
-  maps/status screen. A call overlay still overrides the clock.
+  `HH:MM:SS`, the battery badge and the battery ring; double press again
+  returns to the current maps/status screen. A call overlay still overrides the
+  clock.
 - Accepts a 20-byte CALL write (ringing / active / ended + caller label) and
   shows a full-screen call overlay with the caller label and
   `SHORT PRESS: DECLINE`; ending the call restores the current navigation or
@@ -51,7 +55,8 @@ and is mirrored in [`include/orbit_protocol.h`](include/orbit_protocol.h) and
 - Boot animation: `ORBIT` letters pop in one at a time in white then settle to
   amber, a short underline sweeps in, and the version appears before the ~3 s
   splash changes to `WAITING / FOR PHONE` if no app has connected; APP/NAV data
-  switches the screen as soon as it arrives.
+  switches the screen as soon as it arrives. Power-off clears the panel GRAM
+  before sleep so waking from deep sleep cannot flash the previous map frame.
 - Sends an 8-byte STATUS notify after each frame and every 2 s, once the
   client has subscribed. Byte 4 carries measured battery percent (or `0xFF`
   unknown); the STATUS flags set bit3 when a valid reading is <= 15%.
@@ -151,7 +156,7 @@ the phone and reconnect.
    ```
 
 5. Subscribe to `STATUS` (`...0002`). It notifies `01 00 06 01 FF 01 00 00`
-   (protocol 1, firmware 0.1.7, ready, battery unknown, last seq 1). With a
+   (protocol 1, firmware 0.1.8, ready, battery unknown, last seq 1). With a
    valid battery divider reading, byte 4 is `00`..`64` (0–100%) instead of
    `FF`, and byte 3 sets `0x08` when the reading is <= 15%.
 6. To test the status screens, write 8 bytes to `APP` (`...0006`):
@@ -209,7 +214,7 @@ traffic and both defaults flip.
 ## Serial log
 
 ```
-Orbit display firmware 0.1.7
+Orbit display firmware 0.1.8
 [lcd] GC9A01 ready (SCLK 12, MOSI 11, CS 10, DC 9, RST 8)
 [ble] advertising as Orbit-A1B2
 [ble] service 4f524249-5400-4f52-4249-540000000000

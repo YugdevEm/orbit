@@ -36,9 +36,9 @@
 
 namespace {
 
-constexpr char FIRMWARE_VERSION[] = "0.1.7";
+constexpr char FIRMWARE_VERSION[] = "0.1.8";
 constexpr uint8_t FW_MAJOR = 0;
-constexpr uint8_t FW_MINOR = 7;
+constexpr uint8_t FW_MINOR = 8;
 
 // Matches the renderer's 8 s threshold; heartbeats arrive every 5 s.
 constexpr uint32_t STALE_AFTER_MS = 8000;
