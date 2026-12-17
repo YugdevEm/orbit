@@ -5,7 +5,7 @@ display (GATT **peripheral/server**). The phone scans for the service UUID,
 connects, and writes a compact navigation state. The display never receives
 images or JSON; it renders the maneuver from an enum.
 
-Status: **v1 implemented** in firmware `0.1.7` (advertise, NAV/APP/CALL/TIME
+Status: **v1 implemented** in firmware `0.1.8` (advertise, NAV/APP/CALL/TIME
 write, STATUS notify with measured battery percent when a divider is wired,
 CMD indicate, serial log, GC9A01 render, recording/journey screens, call
 overlay, double-press clock, typed status and glyph-morph animations, boot
@@ -181,7 +181,7 @@ Rules:
   `APP` simply never receive it and keep the legacy `NAV`-only behaviour.
 - While recording and journey are both active the phone continues repeating
   the latest `NAV` state every 5 s as a heartbeat (no 60 s freshness cutoff),
-  so a quiet but ongoing journey keeps the ring green rather than dimming.
+  so a quiet but ongoing journey keeps showing the last navigation frame.
 
 ## 5. TIME frame (8 bytes, little-endian)
 
@@ -385,24 +385,28 @@ Manifest:
   interpolating stroke paths, widths and arrowhead geometry; frames arriving
   mid-morph continue from the in-between shape rather than jumping.
 - A quiet journey (ongoing Maps notification, no new posts) keeps showing the
-  last maneuver with a green ring because the phone keeps heartbeating it. If
-  the Maps notification is removed, the screen switches to `START JOURNEY`
-  instead of lingering on stale data with an amber ring.
-- Stale state is dimmed only while a navigation screen is shown and its
-  heartbeats actually stop; status screens stay green while the phone link is
-  up.
+  last maneuver because the phone keeps heartbeating it. If the Maps
+  notification is removed, the screen switches to `START JOURNEY` instead of
+  lingering on stale data.
+- The outer ring is a battery gauge on every screen, not a link/stale
+  indicator: it starts at 12 o'clock and fills clockwise to the measured
+  percentage, leaving a black gap for the remainder (100% closes the circle).
+  Green above 70%, orange 25–70% (including 50–70%), red below 25%; unknown
+  battery clears the ring. It updates when the next battery sample changes.
 - While a call is ringing or active, the panel shows `INCOMING CALL` or
   `IN CALL`, the caller label (or `UNKNOWN CALLER` / `CONNECTED`), and
   `SHORT PRESS: DECLINE`. The call screen overrides navigation/status and
   restores the current screen when the call ends.
 - Double press toggles the local clock screen (`LOCAL TIME`, `HH:MM:SS`,
   seconds updating every second without a full-screen clear, plus the battery
-  badge and link ring). Double press again returns to the maps/status screen;
+  badge and battery ring). Double press again returns to the maps/status screen;
   calls still override the clock and restore it after the call ends.
 - At boot the `ORBIT` logo animates in letter by letter (white flash settling
   to amber) with a sweeping underline and then the version; the splash is
   replaced after ~3 s by `WAITING / FOR PHONE` if no app has connected, or
   immediately by the current `APP`/`NAV` screen once the app connects.
+  Power-off clears the panel GRAM before sleep so wake cannot flash the old
+  navigation screen before the splash starts.
 
 ### Physical button (v1)
 

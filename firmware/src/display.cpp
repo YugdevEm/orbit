@@ -51,9 +51,6 @@ constexpr float GLYPH_SCALE = 0.78f;
 constexpr int16_t TURN_LABEL_Y = 167;
 constexpr int16_t DISTANCE_Y = 192;
 
-// Heartbeats arrive every 5 s, so leave room for jitter before dimming.
-constexpr uint32_t STALE_AFTER_MS = 8000;
-
 // Used only when the phone cannot tell which way a U-turn bends (generic
 // 0x08): India drives on the left, so exits peel left and U-turns bend right.
 // Explicit 0x17/0x18 codes override this. Set false for right-hand traffic.
@@ -69,7 +66,6 @@ volatile bool idlePending = false;
 volatile uint8_t reqManeuver = 0;
 volatile uint16_t reqDistance = orbit::UNKNOWN;
 volatile uint16_t reqEta = orbit::UNKNOWN;
-volatile uint32_t lastFrameMs = 0;
 volatile bool linkUp = false;
 volatile bool previewOverride = false;
 
@@ -119,7 +115,6 @@ uint16_t drawnEta = 0xFFFF;
 uint8_t drawnCallState = 0;
 char drawnCallLabel[17] = {0};
 bool drawnLink = false;
-bool drawnStale = false;
 bool batteryValid = false;
 uint8_t batteryPercent = 0;
 bool drawnBatteryValid = false;
@@ -177,11 +172,35 @@ void drawCenteredText(const char* text, int16_t y, uint8_t size, uint16_t color)
     gfx->print(text);
 }
 
+uint16_t batteryRingColor(uint8_t percent) {
+    if (percent < 25) return COLOR_BAD;
+    if (percent <= 70) return COLOR_WARN;
+    return COLOR_LINK;
+}
+
+// Battery percentage ring: starts at 12 o'clock and fills clockwise. The
+// unfilled part is the black gap; 100% closes the circle. Unknown battery
+// clears the ring instead of inventing a level.
 void drawRing() {
-    const uint16_t color =
-        !linkUp ? COLOR_DIM : (drawnStale ? COLOR_WARN : COLOR_LINK);
-    gfx->drawCircle(CENTER_X, 120, RING_R, color);
-    gfx->drawCircle(CENTER_X, 120, RING_R - 1, color);
+    gfx->drawCircle(CENTER_X, 120, RING_R, COLOR_BG);
+    gfx->drawCircle(CENTER_X, 120, RING_R - 1, COLOR_BG);
+    gfx->drawCircle(CENTER_X, 120, RING_R - 2, COLOR_BG);
+    gfx->drawCircle(CENTER_X, 120, RING_R - 3, COLOR_BG);
+    if (!batteryValid || batteryPercent == 0) return;
+    const uint8_t percent = batteryPercent > 100 ? 100 : batteryPercent;
+    const uint16_t color = batteryRingColor(percent);
+    constexpr int TOTAL_STEPS = 720;  // half-degree spacing keeps the arc solid
+    const int steps = (static_cast<int>(percent) * TOTAL_STEPS + 50) / 100;
+    const float radius = static_cast<float>(RING_R - 1);
+    for (int i = 0; i <= steps; ++i) {
+        const float angle =
+            6.28318530718f * static_cast<float>(i) / static_cast<float>(TOTAL_STEPS);
+        const int16_t x = static_cast<int16_t>(
+            lroundf(CENTER_X + sinf(angle) * radius));
+        const int16_t y = static_cast<int16_t>(
+            lroundf(120.0f - cosf(angle) * radius));
+        gfx->fillCircle(x, y, 1, color);
+    }
 }
 
 // Always-on battery badge at the very top of the round panel. It stays clear
@@ -902,6 +921,7 @@ void updateNav(uint8_t maneuver, uint16_t distanceM, uint16_t etaMin,
     if (batteryChanged) {
         clearBatteryBadgeArea();
         drawBatteryBadge();
+        drawRing();
     }
 }
 
@@ -1084,11 +1104,15 @@ bool begin(const char* version) {
     }
     ready = true;
 
+    batteryValid = orbit::battery::valid();
+    batteryPercent = orbit::battery::percent();
+    drawnBatteryValid = batteryValid;
+    drawnBatteryPercent = batteryPercent;
+
     splashVersion = version;
     splashStartMs = millis();
     splashNextMs = splashStartMs + SPLASH_FRAME_MS;
     drawnLink = false;
-    drawnStale = false;
     drawnScreen = Screen::SPLASH;
     drawSplash(0, true);
     return true;
@@ -1099,13 +1123,11 @@ void requestNav(uint8_t maneuver, uint16_t distanceM, uint16_t etaMin, uint8_t f
     reqManeuver = maneuver;
     reqDistance = distanceM;
     reqEta = etaMin;
-    lastFrameMs = millis();
     idlePending = false;
     navPending = true;
 }
 
 void requestIdle() {
-    lastFrameMs = 0;
     navPending = false;
     idlePending = true;
 }
@@ -1148,7 +1170,13 @@ void requestCall(uint8_t type, const char* label) {
 void setLink(bool up) { linkUp = up; }
 
 void powerOff() {
-    if (ready && gfx != nullptr) gfx->displayOff();
+    if (ready && gfx != nullptr) {
+        // Clear the retained GRAM first. The panel can briefly output its old
+        // frame when it wakes during boot; a black frame avoids flashing the
+        // previous navigation screen before the splash animation starts.
+        gfx->fillScreen(COLOR_BG);
+        gfx->displayOff();
+    }
 }
 
 void render(uint32_t now) {
@@ -1177,7 +1205,6 @@ void render(uint32_t now) {
     // journey. A later APP=true + fresh NAV restarts from clean state.
     if (appKnown && (!recording || !journeyActive) && !previewOverride) {
         haveNav = false;
-        lastFrameMs = 0;
         navPending = false;
     }
 
@@ -1235,7 +1262,6 @@ void render(uint32_t now) {
         idlePending = false;
         navPending = false;
         haveNav = false;
-        lastFrameMs = 0;
         idleSeen = true;
     }
     if (navPending) {
@@ -1250,7 +1276,6 @@ void render(uint32_t now) {
     // If an APP=false state arrived after a late NAV write, drop that stale NAV.
     if (appKnown && (!recording || !journeyActive) && !previewOverride) {
         haveNav = false;
-        lastFrameMs = 0;
     }
 
     Screen base;
@@ -1277,10 +1302,6 @@ void render(uint32_t now) {
         base = Screen::JOURNEY_WAITING;
     }
 
-    const bool stale = base == Screen::NAV && !previewOverride && linkUp &&
-                       lastFrameMs != 0 &&
-                       static_cast<int32_t>(now - lastFrameMs) >
-                           static_cast<int32_t>(STALE_AFTER_MS);
     const Screen screen = callState != 0 ? Screen::CALL : base;
     if (screen != Screen::NAV && navMorphActive) navMorphActive = false;
     if (!isStatusScreen(screen) && statusAnimActive) statusAnimActive = false;
@@ -1320,24 +1341,19 @@ void render(uint32_t now) {
     }
 
     const bool screenChanged = screen != drawnScreen;
-    const bool ringChanged = linkUp != drawnLink || stale != drawnStale;
     if (!redraw) {
-        if (ringChanged) {
+        if (linkUp != drawnLink) {
             drawnLink = linkUp;
-            drawnStale = stale;
-            Serial.printf("[lcd] ring link=%u stale=%u\n",
-                          linkUp ? 1 : 0, stale ? 1 : 0);
-            drawRing();
+            Serial.printf("[lcd] link=%u\n", linkUp ? 1 : 0);
         }
         return;
     }
 
     drawnLink = linkUp;
-    drawnStale = stale;
     drawnScreen = screen;
     if (screenChanged) {
-        Serial.printf("[lcd] screen=%s link=%u stale=%u\n",
-                      screenName(screen), linkUp ? 1 : 0, stale ? 1 : 0);
+        Serial.printf("[lcd] screen=%s link=%u\n",
+                      screenName(screen), linkUp ? 1 : 0);
     }
     switch (screen) {
         case Screen::WAITING:
@@ -1351,6 +1367,7 @@ void render(uint32_t now) {
                 if (batteryChanged) {
                     clearBatteryBadgeArea();
                     drawBatteryBadge();
+                    drawRing();
                 }
             }
             break;
@@ -1385,6 +1402,7 @@ void render(uint32_t now) {
                 if (batteryChanged) {
                     clearBatteryBadgeArea();
                     drawBatteryBadge();
+                    drawRing();
                 }
                 if (clockSynced && clockSecond != drawnClockSecond) {
                     drawClockTime(clockSecond);
