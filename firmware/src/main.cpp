@@ -31,14 +31,14 @@
 #endif
 
 #ifndef ORBIT_BUTTON_PIN
-#define ORBIT_BUTTON_PIN 4
+#define ORBIT_BUTTON_PIN 5
 #endif
 
 namespace {
 
-constexpr char FIRMWARE_VERSION[] = "0.1.8";
+constexpr char FIRMWARE_VERSION[] = "0.1.9";
 constexpr uint8_t FW_MAJOR = 0;
-constexpr uint8_t FW_MINOR = 8;
+constexpr uint8_t FW_MINOR = 9;
 
 // Matches the renderer's 8 s threshold; heartbeats arrive every 5 s.
 constexpr uint32_t STALE_AFTER_MS = 8000;
@@ -261,8 +261,9 @@ void buildStatus() {
     const uint8_t percent = orbit::battery::percent();
     uint8_t flags = 0;
     if (centralConnected) flags |= 0x01;  // display ready / link up
-    // Bit2 (charging) stays clear: the SuperMini has no documented charge
-    // status GPIO, so firmware cannot verify USB charging.
+    // Bit2: USB power is present on the 5V sense divider and the battery
+    // reading is valid, so the cell is expected to be on charge.
+    if (orbit::battery::charging()) flags |= 0x04;
     if (batteryOk && percent <= 15) flags |= 0x08;  // low battery
     statusBuffer[3] = flags;
     statusBuffer[4] = batteryOk ? percent : 0xFF;  // 0xFF = unknown
@@ -624,7 +625,7 @@ void setup() {
     Serial.println("[ble] write 20 bytes to CALL ...0004; CMD ...0005 indicates button events");
     Serial.println("[ble] write 8 bytes to APP ...0006 (recording + active Maps journey)");
     Serial.println("[ble] press 'b' + Enter in this monitor to erase stored bonds");
-    Serial.println("[lcd] 'n' previews glyphs, 'q' live, 'c' toggles test call, 'd' simulates short press, double press toggles clock");
+    Serial.println("[lcd] 'n' previews glyphs, 'q' live, 'c' toggles test call, 'd' simulates short press, 'k' toggles clock, 'g' test charging, 's' battery diagnostics, 'p' probe ADC pins");
 }
 
 void loop() {
@@ -701,6 +702,52 @@ void loop() {
         } else if (c == 't' || c == 'T') {
             orbit::display::requestTime(45296UL, 0);
             Serial.println("[lcd] test time 12:34:56");
+        } else if (c == 'g' || c == 'G') {
+            static bool testCharging = false;
+            testCharging = !testCharging;
+            orbit::battery::setTestCharging(testCharging);
+        } else if (c == 's' || c == 'S') {
+            Serial.printf("[bat] valid=%u percent=%u battery=%u mV usb=%u mV charging=%u\n",
+                          orbit::battery::valid() ? 1 : 0,
+                          static_cast<unsigned>(orbit::battery::percent()),
+                          static_cast<unsigned>(orbit::battery::millivolts()),
+                          static_cast<unsigned>(orbit::battery::usbMillivolts()),
+                          orbit::battery::charging() ? 1 : 0);
+        } else if (c == 'p' || c == 'P') {
+            // Probe the free ADC1 pins plus the charge-sense pin (4) to find
+            // which physical pin actually carries each divider. A floating pin
+            // reads a low, noisy mV; a wired divider pin sits steady.
+            Serial.println("[bat] ADC probe on free pins + GPIO4:");
+            const int pins[] = {1, 2, 3, 4, 6, 7};
+            for (const int gpio : pins) {
+                pinMode(gpio, gpio == 4 ? INPUT_PULLDOWN : INPUT);
+                analogSetPinAttenuation(gpio, ADC_11db);
+                uint32_t sumMv = 0;
+                uint16_t minMv = 0xFFFF;
+                uint16_t maxMv = 0;
+                for (int i = 0; i < 16; ++i) {
+                    const uint16_t mv =
+                        static_cast<uint16_t>(analogReadMilliVolts(gpio));
+                    sumMv += mv;
+                    if (mv < minMv) minMv = mv;
+                    if (mv > maxMv) maxMv = mv;
+                }
+                const uint16_t avgMv = static_cast<uint16_t>(sumMv / 16);
+                if (gpio == 4) {
+                    Serial.printf("[bat] GPIO4: %u mV avg, spread %u mV (USB sense)\n",
+                                  static_cast<unsigned>(avgMv),
+                                  static_cast<unsigned>(maxMv - minMv));
+                } else {
+                    Serial.printf("[bat] GPIO%d: %u mV avg, spread %u mV, x2 -> %u mV\n",
+                                  gpio,
+                                  static_cast<unsigned>(avgMv),
+                                  static_cast<unsigned>(maxMv - minMv),
+                                  static_cast<unsigned>(
+                                      static_cast<float>(avgMv) * 2.0f + 0.5f));
+                }
+            }
+            pinMode(4, INPUT_PULLDOWN);
+            analogSetPinAttenuation(4, ADC_11db);
         }
     }
 

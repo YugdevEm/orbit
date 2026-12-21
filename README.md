@@ -22,10 +22,30 @@ freezer was delaying notifications by minutes; the silent-audio `mediaPlayback`
 foreground service fixed it (median delivery lag 0.13 s, zero heartbeat gaps
 >10 s on the post-fix ride). See `docs/ride-analysis-20261206-1809.md`.
 
-**Steps 2-3 (BLE link) are in progress.** The app now scans for the ESP32 by
-service UUID, connects as a GATT client, classifies the maneuver on the phone,
-and writes a 13-byte NAV frame; the firmware advertises, logs every frame over
-serial, and answers with STATUS. The GC9A01 render (step 4) is next.
+**Steps 2-5 (BLE link + render) are implemented.** The app scans for the ESP32
+by service UUID, connects as a GATT client, classifies the maneuver on the
+phone, and writes NAV, APP, CALL and TIME frames. Firmware `0.1.9` advertises,
+logs every frame over serial, and renders the GC9A01: maneuver glyphs,
+status/app screens, call overlay, 12-hour local clock, battery badge and ring
+gauge, and the full-screen charging animation with ring sparkles. Short,
+double and long button presses are handled, including deep sleep/wake.
+
+Bench hardware status:
+
+- Battery sense on GPIO 2 (10 kΩ/10 kΩ divider + 100 nF cap): verified and
+  stable (e.g. `4.00 V 80%`, pin spread 0–2 mV, including with USB plugged).
+- USB-present sense on GPIO 4 (4.7 kΩ/7.5 kΩ divider): still pending — GPIO 4
+  reads ~0 mV with USB plugged, so charging is not detected and the charging
+  animation/STATUS bit 2 stay off. Wire `5V → 4.7 kΩ → GPIO 4 → 7.5 kΩ → GND`
+  (~2.9 V on USB, ~2.3 V on battery only).
+- Physical button is on GPIO 5. There is no panel power latch yet: deep sleep
+  drops the ESP32 but leaves the backlight supply powered.
+
+Next: wire and verify the GPIO 4 USB-sense divider, ride-test the mounted
+display and real calls, confirm the SuperMini charge current for the 500 mAh
+cell, then step 8 bonding/pairing. Wiring diagrams, the 12-hour clock,
+troubleshooting and the serial commands (`s`, `p`, `g`, …) are in
+[firmware/README.md](firmware/README.md).
 
 The logger still captures Google Maps navigation notifications and writes a
 replayable record of what the phone actually provides: title, text, subtext,

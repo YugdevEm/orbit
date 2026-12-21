@@ -16,5 +16,13 @@ void update(uint32_t now);
 bool valid();
 uint8_t percent();
 uint16_t millivolts();
+uint16_t usbMillivolts();
+
+// True when the 5V-pin sense divider reads USB power and the battery reading
+// is valid. See README.md for the 4.7 kΩ / 7.5 kΩ divider into GPIO4.
+bool charging();
+
+// Serial test hook: force the charging UI on/off without applying USB power.
+void setTestCharging(bool enabled);
 
 }  // namespace orbit::battery
