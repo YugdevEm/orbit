@@ -1,15 +1,16 @@
 # Orbit firmware
 
-ESP32-S3 SuperMini firmware for the handlebar display. Firmware `0.1.8` covers
+ESP32-S3 SuperMini firmware for the handlebar display. Firmware `0.1.9` covers
 **step 3** (blink, BLE advertising, connect with nRF Connect), **step 4**
 (GC9A01 render of the maneuver), **step 5** (NAV write characteristic + STATUS
 notify), app-state screens (`APP` recording/journey flags), calls (CALL overlay
 + CMD drop command) and the physical button. It also adds long-ETA formatting,
 scaled amber maneuver glyphs, the always-on battery badge, the ORBIT boot
-animation, typed status screens, glyph morphing, the double-press local clock
-synced by `TIME`, and battery percent in `STATUS` (when a divider is wired).
-The serial log still mirrors every frame, so a panel problem is never a blind
-spot.
+animation, typed status screens, glyph morphing, the double-press 12-hour local
+clock synced by `TIME`, battery percent in `STATUS` (with the 10 kΩ/10 kΩ
+battery divider wired), and the full-screen charging animation with flowing
+ring sparkles (when the USB sense divider is wired). The serial log still
+mirrors every frame, so a panel problem is never a blind spot.
 
 The wire contract lives in [`../docs/ble-protocol.md`](../docs/ble-protocol.md)
 and is mirrored in [`include/orbit_protocol.h`](include/orbit_protocol.h) and
@@ -29,6 +30,14 @@ and is mirrored in [`include/orbit_protocol.h`](include/orbit_protocol.h) and
   and fills clockwise to the measured percentage, leaving the black gap for the
   remainder (100% closes the circle). Green above 70%, orange 25–70%, red below
   25%; unknown battery clears the ring. This replaces the old link/stale ring.
+- While charging, bright sparkles flow clockwise along the filled part of the
+  battery ring. When charging starts, the entire screen is replaced for 3 s
+  (no card/overlay): a large green battery icon fills to the measured level
+  with flowing water waves, rising bubbles and a white lightning bolt, with
+  twinkling stars around it. Only the moving star boxes and battery interior
+  are repainted per frame (no full-screen clear), so the animation does not
+  blink/flash. After 3 s the latest screen is painted from the current
+  NAV/call/clock/app state; the ring sparkles continue while charging.
 - Shows a battery badge (`BAT 82%` or `BAT --%` when unreadable) at the top of
   every screen while the device is on, including NAV and the call overlay.
   It turns amber at 20% and red at 10%.
@@ -44,8 +53,9 @@ and is mirrored in [`include/orbit_protocol.h`](include/orbit_protocol.h) and
   swapped instantly; a new frame arriving mid-morph blends from the current
   in-between shape.
 - Accepts an 8-byte TIME write (UTC epoch seconds + phone UTC offset) and keeps
-  the clock ticking locally. Double press toggles a `LOCAL TIME` screen with
-  `HH:MM:SS`, the battery badge and the battery ring; double press again
+  the clock ticking locally. Double press toggles a `LOCAL TIME` screen showing
+  12-hour `hh:mm:ss` with `AM`/`PM` below it (`00` → `12`; the `t` test time is
+  `12:34:56` `PM`), the battery badge and the battery ring; double press again
   returns to the current maps/status screen. A call overlay still overrides the
   clock.
 - Accepts a 20-byte CALL write (ringing / active / ended + caller label) and
@@ -59,7 +69,9 @@ and is mirrored in [`include/orbit_protocol.h`](include/orbit_protocol.h) and
   before sleep so waking from deep sleep cannot flash the previous map frame.
 - Sends an 8-byte STATUS notify after each frame and every 2 s, once the
   client has subscribed. Byte 4 carries measured battery percent (or `0xFF`
-  unknown); the STATUS flags set bit3 when a valid reading is <= 15%.
+  unknown); the STATUS flags set bit2 while charging (USB present on the 5V
+  sense divider and the battery reading is valid) and bit3 when a valid reading
+  is <= 15%.
 - Exposes an 8-byte CMD indicate characteristic for the button's drop-call
   command.
 - Handles the physical button: short press during a call sends `CMD drop`
@@ -79,7 +91,13 @@ and is mirrored in [`include/orbit_protocol.h`](include/orbit_protocol.h) and
   overlay and restore path can be checked without a real call. `d` + Enter
   simulates a short button press (sends CMD drop only while a call is active).
   `k` + Enter toggles the clock screen and `t` + Enter sets a test time of
-  `12:34:56` for checking the clock without the phone app.
+  `12:34:56` (shown as `12:34:56` `PM`) for checking the clock without the phone
+  app. `g` + Enter toggles the charging state for testing the full-screen
+  charging animation and ring sparkles without powering the board from USB.
+  `s` + Enter prints the latest battery/USB diagnostic millivolts; `p` + Enter
+  probes the free ADC1 pins (GPIO 1, 2, 3, 6, 7) and GPIO 4 and prints average
+  mV and spread for each, to identify which header pin actually carries a
+  divider.
 
 ## Build and flash
 
@@ -155,10 +173,11 @@ the phone and reconnect.
    [nav] #1 type=1 maneuver=0x03(right) flags=0x01 dist=650 eta=14 seq=1
    ```
 
-5. Subscribe to `STATUS` (`...0002`). It notifies `01 00 06 01 FF 01 00 00`
-   (protocol 1, firmware 0.1.8, ready, battery unknown, last seq 1). With a
+5. Subscribe to `STATUS` (`...0002`). It notifies `01 00 09 01 FF 01 00 00`
+   (protocol 1, firmware 0.1.9, ready, battery unknown, last seq 1). With a
    valid battery divider reading, byte 4 is `00`..`64` (0–100%) instead of
-   `FF`, and byte 3 sets `0x08` when the reading is <= 15%.
+   `FF`, byte 3 sets `0x08` when the reading is <= 15%, and sets `0x04` while
+   the USB sense divider reports charging.
 6. To test the status screens, write 8 bytes to `APP` (`...0006`):
    - recording off: `4F 01 00 00 01 00 00 00` → `START RECORDING / IN ORBIT APP`
    - recording on, no journey: `4F 01 01 00 02 00 00 00` → `START JOURNEY / IN GOOGLE MAPS`
@@ -214,7 +233,9 @@ traffic and both defaults flip.
 ## Serial log
 
 ```
-Orbit display firmware 0.1.8
+Orbit display firmware 0.1.9
+[bat] ADC GPIO2, divider 2.00:1 (max 6.60 V at battery)
+[bat] charge sense GPIO4, threshold 2550 mV
 [lcd] GC9A01 ready (SCLK 12, MOSI 11, CS 10, DC 9, RST 8)
 [ble] advertising as Orbit-A1B2
 [ble] service 4f524249-5400-4f52-4249-540000000000
@@ -231,6 +252,7 @@ Orbit display firmware 0.1.8
 [app] recording=1 journey=0 flags=0x01 seq=3
 [nav] #2 type=3 maneuver=0x00(none) flags=0x00 dist=65535 eta=65535 seq=4
 [bat] 4.08 V 86% (pin 2040 mV, spread 3 mV)
+[bat] charging=1 (usb 2890 mV, battery 4080 mV)
 [call] state=ringing labelLen=8 label="Asha Rao"
 [btn] short press during call
 [btn] drop call -> CMD seq=1 (OK)
@@ -260,51 +282,102 @@ The pins live in `src/display.cpp`; the panel is driven with
 wiring in code, so there is no `User_Setup` file to edit. The display is
 240×240.
 
-### Battery voltage sense (GPIO 1)
+### Battery voltage sense (GPIO 2)
 
 The SuperMini exposes `BATTERY+` / `BATTERY-` pads and a battery LED, but the
 pinout diagram does not show a built-in battery-voltage divider to any GPIO.
 Add one externally:
 
-- `BATTERY+` → 10 kΩ → **GPIO 1** → 10 kΩ → `BATTERY-` / GND
-- Optional 100 nF from GPIO 1 to GND for a cleaner ADC reading.
-- GPIO is configured by `-DORBIT_BATTERY_ADC_PIN=1` and
-  `-DORBIT_BATTERY_DIVIDER=2.0f` in `platformio.ini`. GPIO 1 is free on this
-  build (display uses 8–12, button 4, LED 48).
-- The divider draws about 0.21 mA at 4.2 V (negligible against a 450 mAh cell)
+- `BATTERY+` → 10 kΩ → **GPIO 2** → 10 kΩ → `BATTERY-` / GND
+- **Fit 100 nF from GPIO 2 to GND at the pin.** Without it the high-impedance
+  divider node picks up USB/charger and display noise: the trimmed spread
+  exceeds 120 mV and the firmware reports `BAT --%` (`no valid battery ...
+  spread ... mV`). With the cap the observed spread is 0–2 mV.
+- GPIO is configured by `-DORBIT_BATTERY_ADC_PIN=2` and
+  `-DORBIT_BATTERY_DIVIDER=2.0f` in `platformio.ini`. GPIO 2 is free on this
+  build (display uses 8–12, button 5, LED 48, USB sense 4).
+- Each 5 s window is the trimmed mean of 17 ADC samples spaced 25 ms apart
+  (~0.4 s): the 4 lowest and 4 highest readings are dropped, the middle 9 are
+  averaged, and readings whose middle-9 spread exceeds 120 mV are rejected.
+  Valid values are then smoothed 3:1 for the display. This replaced an earlier
+  single microsecond burst of 8 reads, which aliased load ripple into the 5 s
+  samples and could make the percentage glide downward like a countdown.
+- The divider draws about 0.21 mA at 4.2 V (negligible against a 500 mAh cell)
   and scales 4.2 V to 2.1 V, inside the ESP32-S3 ADC range with `ADC_11db`.
 - Percentage follows a typical 1S Li-ion voltage curve (4.2 V = 100%, 3.0 V =
-  0%), not the 450 mAh capacity directly. The capacity sets runtime, not
+  0%), not the 500 mAh capacity directly. The capacity sets runtime, not
   state-of-charge percentage. Percentage is only as accurate as the cell curve
   and divider; treat it as an estimate.
-- For a 450 mAh cell, 1C is 450 mA and 0.5C is 225 mA (roughly 1 h and 2 h to
-  charge from empty, ignoring CV taper). Keep the charger at or below 1C.
+- For the KP 682030 3.7 V 500 mAh Li-Po cell, 1C is 500 mA and 0.5C is 250 mA
+  (roughly 1 h and 2 h to charge from empty, ignoring CV taper). Keep the
+  charger at or below 1C.
 - Until the divider is wired, leave it disabled with
   `-DORBIT_BATTERY_ADC_PIN=-1` or expect `BAT --%` / an unconnected-input
   reading. The serial monitor prints `[bat]` when the reading is first valid,
   changes percent, or every 60 s.
-- **USB-C charging:** the board has `BATTERY+`/`BATTERY-` pads and a
-  `BATTERY LED`, which strongly suggests an onboard charger fed from USB-C, but
-  the pinout diagram has no schematic and no charge-status GPIO. Verify charge
-  current with a 450 mAh cell before relying on it indoors/unattended, and do
-  not assume the firmware can report "charging" (STATUS bit2 stays clear).
+- If the percentage drifts again, compare the `[bat]` line's `pin ... mV` with
+  a multimeter on `BATTERY+`/GND at the same moment. If the cell itself sags,
+  check the cell, leads and connectors; if the meter holds ~4.0 V while the pin
+  reading drops, check the 100 nF cap and the junction-to-GPIO 2 joint.
+- **USB-C charger:** the board has `BATTERY+`/`BATTERY-` pads, an onboard
+  USB-C charger and a `BATTERY LED`; the `BOOST` jumper selects 100 mA or
+  300 mA charge current. Verify charge current with the 500 mAh KP 682030 cell
+  before relying on it indoors/unattended. Charging is detected through the 5V sense
+  divider on GPIO4 below; the charger IC itself has no documented status GPIO.
+
+### Charging / USB-present sense (GPIO 4)
+
+The board's `5V` pin is at USB 5 V when USB is plugged in and at roughly the
+cell voltage minus the BAT60 diode drop (~3.5–4.0 V) when running on battery
+only. It cannot distinguish those levels, and it also must not be connected
+directly to a 3.3 V GPIO. Add an external divider:
+
+- `5V` pin → **4.7 kΩ** → **GPIO 4** → **7.5 kΩ** → `GND`
+- The firmware enables GPIO 4's internal pull-down, so an unwired pin reads 0 V
+  instead of floating. With the divider fitted it reads ~2.9 V on USB 5 V and
+  ~2.3 V from a battery-only supply. The threshold is 2550 mV with 50 mV of
+  hysteresis (`ORBIT_CHARGE_SENSE_PIN=4`, `ORBIT_CHARGE_SENSE_MV=2550` in
+  `platformio.ini`). Disable with `-DORBIT_CHARGE_SENSE_PIN=-1`.
+- Do not connect `5V` directly to GPIO 4; the ESP32-S3 pin is 3.3 V only.
+- The divider draws ~0.4 mA on USB, ~0.3 mA on battery; choose higher resistor
+  values only if you accept a smaller threshold margin.
+- On the tested SuperMini, GPIO 3 was not connected to VBUS (it floated near
+  0 V with USB plugged in), so do not assume an onboard VBUS divider exists.
+- If USB is plugged in and `s` shows `usb` near 0 mV (and `p` shows
+  `GPIO4: 0 mV avg, spread ~5 mV`), the divider is not reaching GPIO 4 — the
+  internal pull-down holds an unwired/open pin at 0 V. Measure the `5V` header
+  pin (~5 V on USB) and GPIO 4 (~2.9 V with the divider fitted) to find the
+  open joint or wrong pin. Charging detection also requires a valid battery
+  reading.
+- While charging, the ring shows clockwise-flowing white/green sparkles over
+  the filled percentage arc. When USB power is first detected (and the battery
+  reading is valid), the whole screen is replaced for 3 s with a large green
+  battery icon whose fill shows flowing water/bubbles and a white lightning
+  bolt, surrounded by twinkling stars (no card or percent text). The timeout
+  then repaints the latest NAV/call/clock/app screen. `STATUS` bit2 (`0x04`)
+  is set during charging.
+- `g` + Enter in the serial monitor toggles simulated charging (useful before
+  the divider is wired); `s` + Enter prints the latest battery and USB
+  millivolt readings. With no battery divider the full-screen animation still
+  appears for a simulated charge (shown half-filled) and the unknown ring
+  stays empty.
 
 ### Physical button
 
-Wire a momentary push button between **GPIO 4** and **GND** (the firmware
+Wire a momentary push button between **GPIO 5** and **GND** (the firmware
 enables the internal pull-up; no external resistor needed). Set
 `-DORBIT_BUTTON_PIN=<gpio>` in `platformio.ini` if a different free pin is used;
 it must be an RTC GPIO (0–21) for deep-sleep wake. Do not use the strapping
-pins 0/3/45/46 if boot behaviour matters; GPIO 4 is free on the SuperMini after
+pins 0/3/45/46 if boot behaviour matters; GPIO 5 is free on the SuperMini after
 the GC9A01 pins (8–12) and LED (48).
 
 - **Short press** (<1.2 s): while a call overlay is active, sends `CMD drop`
   immediately; otherwise resolves as a single click after the 350 ms
   double-press window and is ignored.
 - **Double press** (two short presses within 350 ms): toggles the local clock
-  screen (`LOCAL TIME`, `HH:MM:SS`); double press again returns to the current
-  maps/status screen. Calls still override the clock, and a short press during
-  a call still drops it.
+  screen (`LOCAL TIME`, 12-hour `hh:mm:ss` with `AM`/`PM`); double press again
+  returns to the current maps/status screen. Calls still override the clock,
+  and a short press during a call still drops it.
 - **Long press** (≥1.2 s): while ON, puts the panel into `displayOff()` and the
   ESP32 into deep sleep; while OFF, wakes on press and stays ON only if held for
   the same 1.2 s. Releasing earlier returns to deep sleep.
@@ -332,10 +405,15 @@ If a 0.1.2+ build still shows nothing:
 
 ## Next steps
 
-1. Hardware: build the 10k/10k divider from `BATTERY+` to GPIO1 and verify the
-   `BAT %` badge and STATUS byte 4 against a multimeter.
-2. Confirm whether the SuperMini's USB-C charger is safe for the 450 mAh LiPo
-   and measure its charge current; charging status is not readable in firmware.
+1. Hardware: the 10k/10k battery divider on GPIO 2 with 100 nF is verified
+   (~4.00 V / 80% stable, pin spread 0–2 mV, including while USB is plugged).
+   Still to do: wire and verify the 4.7k/7.5k USB-present divider from `5V` to
+   GPIO 4 — currently GPIO 4 reads 0 mV on USB, so charging stays undetected.
+   Then verify the charging animation/sparkles and STATUS bits with a
+   multimeter.
+2. Confirm whether the SuperMini's USB-C charger is safe for the 500 mAh
+   KP 682030 Li-Po and measure its charge current (check the `BOOST` jumper
+   choice).
 3. Ride test: confirm the arrow/distance track real Maps maneuvers, the scaled
    amber glyph clears the direction label, and long ETA shows `ETA 1HR 40M`.
 4. Real-call test: verify the caller label on the OnePlus CPH2723 and that the

@@ -36,6 +36,8 @@ constexpr uint16_t COLOR_DIM = 0x7BEF;
 constexpr uint16_t COLOR_LINK = 0x07E0;
 constexpr uint16_t COLOR_WARN = 0xFA20;
 constexpr uint16_t COLOR_BAD = 0xF800;
+constexpr uint16_t COLOR_CHARGE = 0x07E0;  // charging icon / sparkle green
+constexpr uint16_t COLOR_WAVE = 0x9FF3;    // pale mint for water/star highlights
 
 constexpr int16_t CENTER_X = 120;
 constexpr int16_t CENTER_Y = 105;
@@ -106,6 +108,7 @@ enum class Screen : uint8_t {
     NAV,
     CALL,
     CLOCK,
+    CHARGING,
 };
 Screen drawnScreen = Screen::NONE;
 const char* splashVersion = nullptr;
@@ -117,8 +120,13 @@ char drawnCallLabel[17] = {0};
 bool drawnLink = false;
 bool batteryValid = false;
 uint8_t batteryPercent = 0;
+bool batteryCharging = false;
 bool drawnBatteryValid = false;
 uint8_t drawnBatteryPercent = 0;
+bool drawnBatteryCharging = false;
+bool chargePrevious = false;
+uint32_t chargeScreenUntilMs = 0;
+uint32_t chargeAnimNextMs = 0;
 bool appKnown = false;
 bool recording = false;
 bool journeyActive = false;
@@ -140,6 +148,9 @@ constexpr uint32_t SPLASH_FRAME_MS = 100;
 constexpr uint32_t SPLASH_ANIM_MS = 1200;
 constexpr uint32_t SPLASH_VERSION_MS = 1100;
 constexpr uint8_t SPLASH_LOGO_LEN = 5;
+
+constexpr uint32_t CHARGE_SCREEN_MS = 3000;
+constexpr uint32_t CHARGE_ANIM_MS = 40;
 
 // Incremental splash state (0 = not drawn, 1 = fresh white, 2 = amber).
 uint8_t splashLetterState[SPLASH_LOGO_LEN] = {0};
@@ -178,29 +189,218 @@ uint16_t batteryRingColor(uint8_t percent) {
     return COLOR_LINK;
 }
 
+// Bright dots flowing clockwise along the filled part of the battery ring
+// while charging. They stay inside the ring band that drawRing() clears, so
+// the animation can repaint without touching labels or glyphs.
+void drawChargeSparkles(uint8_t percent, uint32_t now) {
+    const float filled =
+        6.28318530718f * static_cast<float>(percent) / 100.0f;
+    constexpr int STREAMS = 5;
+    constexpr float SPEED = 0.00032f;  // ~3.1 s per revolution
+    const float radius = static_cast<float>(RING_R - 2);
+    for (int k = 0; k < STREAMS; ++k) {
+        const float phase =
+            fmodf(static_cast<float>(now) * SPEED +
+                      static_cast<float>(k) / static_cast<float>(STREAMS),
+                  1.0f);
+        for (int trail = 0; trail < 3; ++trail) {
+            const float p = phase - static_cast<float>(trail) * 0.018f;
+            if (p < 0.0f) continue;
+            const float angle = p * filled;
+            const int16_t x = static_cast<int16_t>(
+                lroundf(CENTER_X + sinf(angle) * radius));
+            const int16_t y = static_cast<int16_t>(
+                lroundf(120.0f - cosf(angle) * radius));
+            if (trail == 0) {
+                const float pulse = 0.5f + 0.5f * sinf(
+                    static_cast<float>(now) * 0.016f + static_cast<float>(k) * 1.9f);
+                gfx->fillCircle(x, y, pulse > 0.58f ? 2 : 1, COLOR_TEXT);
+            } else {
+                gfx->fillCircle(x, y, 1, COLOR_CHARGE);
+            }
+        }
+    }
+}
+
 // Battery percentage ring: starts at 12 o'clock and fills clockwise. The
 // unfilled part is the black gap; 100% closes the circle. Unknown battery
-// clears the ring instead of inventing a level.
-void drawRing() {
-    gfx->drawCircle(CENTER_X, 120, RING_R, COLOR_BG);
-    gfx->drawCircle(CENTER_X, 120, RING_R - 1, COLOR_BG);
-    gfx->drawCircle(CENTER_X, 120, RING_R - 2, COLOR_BG);
-    gfx->drawCircle(CENTER_X, 120, RING_R - 3, COLOR_BG);
-    if (!batteryValid || batteryPercent == 0) return;
-    const uint8_t percent = batteryPercent > 100 ? 100 : batteryPercent;
-    const uint16_t color = batteryRingColor(percent);
-    constexpr int TOTAL_STEPS = 720;  // half-degree spacing keeps the arc solid
-    const int steps = (static_cast<int>(percent) * TOTAL_STEPS + 50) / 100;
-    const float radius = static_cast<float>(RING_R - 1);
-    for (int i = 0; i <= steps; ++i) {
-        const float angle =
-            6.28318530718f * static_cast<float>(i) / static_cast<float>(TOTAL_STEPS);
-        const int16_t x = static_cast<int16_t>(
-            lroundf(CENTER_X + sinf(angle) * radius));
-        const int16_t y = static_cast<int16_t>(
-            lroundf(120.0f - cosf(angle) * radius));
-        gfx->fillCircle(x, y, 1, color);
+// clears the ring instead of inventing a level. While charging, white
+// sparkles flow clockwise over the filled arc. The badge is repainted after
+// the ring clear because its top corners sit close to the ring band.
+void drawBatteryBadge();
+
+void drawRing(uint32_t now) {
+    for (int r = RING_R; r >= RING_R - 4; --r) {
+        gfx->drawCircle(CENTER_X, 120, r, COLOR_BG);
     }
+    if (batteryValid && batteryPercent != 0) {
+        const uint8_t percent = batteryPercent > 100 ? 100 : batteryPercent;
+        const uint16_t color = batteryRingColor(percent);
+        constexpr int TOTAL_STEPS = 720;  // half-degree spacing keeps the arc solid
+        const int steps = (static_cast<int>(percent) * TOTAL_STEPS + 50) / 100;
+        const float radius = static_cast<float>(RING_R - 1);
+        for (int i = 0; i <= steps; ++i) {
+            const float angle =
+                6.28318530718f * static_cast<float>(i) / static_cast<float>(TOTAL_STEPS);
+            const int16_t x = static_cast<int16_t>(
+                lroundf(CENTER_X + sinf(angle) * radius));
+            const int16_t y = static_cast<int16_t>(
+                lroundf(120.0f - cosf(angle) * radius));
+            gfx->fillCircle(x, y, 1, color);
+        }
+        if (batteryCharging) drawChargeSparkles(percent, now);
+    }
+    drawBatteryBadge();
+}
+
+void drawThickLine(int16_t x0, int16_t y0, int16_t x1, int16_t y1,
+                   int16_t radius, uint16_t color) {
+    const int16_t dx = x1 - x0;
+    const int16_t dy = y1 - y0;
+    const int16_t steps = max(abs(dx), abs(dy));
+    if (steps <= 0) {
+        gfx->fillCircle(x0, y0, radius, color);
+        return;
+    }
+    for (int16_t i = 0; i <= steps; ++i) {
+        const int16_t x = static_cast<int16_t>(x0 + dx * i / steps);
+        const int16_t y = static_cast<int16_t>(y0 + dy * i / steps);
+        gfx->fillCircle(x, y, radius, color);
+    }
+}
+
+// Small four-point twinkle used around the full-screen charging view.
+void drawStar(int16_t cx, int16_t cy, int8_t arm, uint16_t color) {
+    const int16_t span = static_cast<int16_t>(arm * 2 + 1);
+    gfx->fillRect(cx - arm, cy, span, 1, color);
+    gfx->fillRect(cx, cy - arm, 1, span, color);
+    if (arm >= 2) {
+        gfx->fillRect(cx - 1, cy - 1, 3, 3, color);
+    }
+}
+
+// Full-screen charging view shown for 3 s when charging starts. It has no
+// card or text: only a large battery icon whose fill level tracks the measured
+// percentage and reads as flowing water (moving waves and rising bubbles)
+// surrounded by twinkling stars. After the timeout the normal renderer paints
+// the latest NAV / call / clock / status screen. If the battery divider is not
+// wired, a half-filled water animation is shown so the visual can still be
+// tested.
+//
+// The black background is cleared only on the first frame. Later frames erase
+// and repaint just the star boxes and the battery interior so the screen never
+// flashes black while animating.
+void drawChargingScreen(uint32_t now, bool full) {
+    constexpr int16_t BAT_X = 44;
+    constexpr int16_t BAT_Y = 83;
+    constexpr int16_t BAT_W = 134;
+    constexpr int16_t BAT_H = 74;
+    constexpr int16_t INNER_X = BAT_X + 3;
+    constexpr int16_t INNER_Y = BAT_Y + 3;
+    constexpr int16_t INNER_W = BAT_W - 6;
+    constexpr int16_t INNER_H = BAT_H - 6;
+    constexpr int16_t FILL_X = 50;
+    constexpr int16_t FILL_Y = 89;
+    constexpr int16_t FILL_MAX_W = 122;
+    constexpr int16_t FILL_H = 62;
+
+    if (full) gfx->fillScreen(COLOR_BG);
+
+    // Twinkling stars placed around the outside of the battery. Each star's
+    // small movement box is cleared before redrawing so old arms do not trail.
+    static constexpr int16_t STAR_X[] = {
+        120, 180, 217, 217, 180, 120, 60, 23, 23, 60};
+    static constexpr int16_t STAR_Y[] = {
+        18, 37, 88, 152, 203, 222, 203, 152, 88, 37};
+    constexpr size_t STAR_COUNT = sizeof(STAR_X) / sizeof(STAR_X[0]);
+    for (size_t i = 0; i < STAR_COUNT; ++i) {
+        gfx->fillRect(STAR_X[i] - 6, STAR_Y[i] - 6, 13, 13, COLOR_BG);
+        const float tw =
+            0.5f + 0.5f * sinf(static_cast<float>(now) * 0.011f +
+                               static_cast<float>(i) * 1.37f);
+        if (tw < 0.28f) continue;
+        const int8_t arm = tw > 0.78f ? 3 : (tw > 0.5f ? 2 : 1);
+        const uint16_t color = tw > 0.68f ? COLOR_TEXT : COLOR_WAVE;
+        const int16_t x = static_cast<int16_t>(
+            STAR_X[i] + lroundf(sinf(static_cast<float>(now) * 0.0021f +
+                                     static_cast<float>(i)) * 2.0f));
+        const int16_t y = static_cast<int16_t>(
+            STAR_Y[i] + lroundf(cosf(static_cast<float>(now) * 0.0018f +
+                                     static_cast<float>(i) * 1.2f) * 2.0f));
+        drawStar(x, y, arm, color);
+    }
+
+    // Clear only the battery interior; waves, bubbles and the bolt are redrawn
+    // inside it. The border is redrawn afterwards to keep rounded corners crisp.
+    gfx->fillRect(INNER_X, INNER_Y, INNER_W, INNER_H, COLOR_BG);
+
+    uint8_t pct = 50;
+    if (batteryValid) {
+        pct = batteryPercent > 100 ? 100 : batteryPercent;
+    }
+    const int16_t fillW =
+        static_cast<int16_t>((FILL_MAX_W * static_cast<unsigned>(pct) + 50) / 100);
+    if (fillW > 0) {
+        gfx->fillRect(FILL_X, FILL_Y, fillW, FILL_H, COLOR_CHARGE);
+
+        // Three moving wave lines make the fill read as flowing water.
+        for (int wave = 0; wave < 3; ++wave) {
+            for (int16_t x = FILL_X; x < FILL_X + fillW; ++x) {
+                const float phase =
+                    static_cast<float>(x) * 0.11f -
+                    static_cast<float>(now) * 0.0045f +
+                    static_cast<float>(wave) * 2.1f;
+                const int16_t y = static_cast<int16_t>(
+                    FILL_Y + 10 + wave * 17 + lroundf(sinf(phase) * 3.0f));
+                if (y > FILL_Y + 1 && y < FILL_Y + FILL_H - 2) {
+                    gfx->fillRect(x, y, 1, 1, COLOR_WAVE);
+                }
+            }
+        }
+
+        // Bubbles rise through the filled part and sway gently.
+        if (fillW > 14) {
+            const int16_t span = static_cast<int16_t>(fillW - 12);
+            for (int k = 0; k < 6; ++k) {
+                const float rise = fmodf(
+                    static_cast<float>(now) * 0.0011f *
+                            (1.0f + 0.15f * static_cast<float>(k % 3)) +
+                        static_cast<float>(k) * 0.173f,
+                    1.0f);
+                int16_t bx = static_cast<int16_t>(
+                    FILL_X + 6 + ((k * 29 + 7) % span));
+                bx = static_cast<int16_t>(
+                    bx + lroundf(sinf(static_cast<float>(now) * 0.0025f +
+                                      static_cast<float>(k) * 1.7f) * 3.0f));
+                if (bx < FILL_X + 2) bx = FILL_X + 2;
+                if (bx > FILL_X + fillW - 3) bx = FILL_X + fillW - 3;
+                const int16_t by = static_cast<int16_t>(
+                    FILL_Y + FILL_H - 4 -
+                    lroundf(rise * static_cast<float>(FILL_H - 8)));
+                if (k % 2 == 0) {
+                    gfx->fillCircle(bx, by, 1,
+                                    k % 3 == 0 ? COLOR_TEXT : COLOR_WAVE);
+                } else {
+                    gfx->fillRect(bx, by, 1, 1, COLOR_WAVE);
+                }
+            }
+        }
+    }
+
+    // Battery border (3 px) and terminal nub.
+    for (int i = 0; i < 3; ++i) {
+        gfx->drawRoundRect(BAT_X + i, BAT_Y + i, BAT_W - 2 * i,
+                           BAT_H - 2 * i, 12 - i, COLOR_CHARGE);
+    }
+    gfx->fillRoundRect(BAT_X + BAT_W - 1, BAT_Y + 22, 14, 30, 4, COLOR_CHARGE);
+
+    // White lightning bolt with a thin black outline, centred in the battery.
+    drawThickLine(122, 92, 102, 124, 3, COLOR_BG);
+    drawThickLine(102, 124, 114, 124, 3, COLOR_BG);
+    drawThickLine(114, 124, 101, 150, 3, COLOR_BG);
+    drawThickLine(122, 92, 102, 124, 2, COLOR_TEXT);
+    drawThickLine(102, 124, 114, 124, 2, COLOR_TEXT);
+    drawThickLine(114, 124, 101, 150, 2, COLOR_TEXT);
 }
 
 // Always-on battery badge at the very top of the round panel. It stays clear
@@ -234,25 +434,30 @@ uint32_t localSecondOfDay(uint32_t now) {
 
 void drawClockTime(uint32_t secondOfDay) {
     char buf[16];
+    char meridiem[3] = "AM";
     if (!clockSynced) {
         snprintf(buf, sizeof(buf), "--:--:--");
     } else {
-        const uint32_t h = secondOfDay / 3600;
+        const uint32_t h24 = secondOfDay / 3600;
         const uint32_t m = (secondOfDay / 60) % 60;
         const uint32_t s = secondOfDay % 60;
+        uint32_t h12 = h24 % 12;
+        if (h12 == 0) h12 = 12;
+        meridiem[0] = h24 >= 12 ? 'P' : 'A';
         snprintf(buf, sizeof(buf), "%02u:%02u:%02u",
-                 static_cast<unsigned>(h), static_cast<unsigned>(m),
+                 static_cast<unsigned>(h12), static_cast<unsigned>(m),
                  static_cast<unsigned>(s));
     }
-    // The time string is fixed-width, so repainting only its band is enough
-    // and avoids the full-screen flash of a fillScreen().
-    gfx->fillRect(20, 92, 200, 32, COLOR_BG);
+    // The time and meridiem are fixed-width, so repainting only their band is
+    // enough and avoids the full-screen flash of a fillScreen().
+    gfx->fillRect(20, 92, 200, 54, COLOR_BG);
     drawCenteredText(buf, 96, 4, COLOR_TEXT);
+    if (clockSynced) drawCenteredText(meridiem, 130, 2, COLOR_DIM);
 }
 
-void drawClock(uint32_t secondOfDay) {
+void drawClock(uint32_t secondOfDay, uint32_t now) {
     gfx->fillScreen(COLOR_BG);
-    drawRing();
+    drawRing(now);
     drawBatteryBadge();
     drawCenteredText("LOCAL TIME", 62, 2, COLOR_DIM);
     drawClockTime(secondOfDay);
@@ -813,7 +1018,7 @@ void sanitizeCaller(const char* src, char* out, size_t outSize) {
 
 // Full-screen call overlay. The display has no graphics for a phone handset,
 // so the caller label and the one button action are the whole screen.
-void drawCall(uint8_t state, const char* label) {
+void drawCall(uint8_t state, const char* label, uint32_t now) {
     gfx->fillScreen(COLOR_BG);
     const bool ringing = state == orbit::CALL_RINGING;
     drawCenteredText(ringing ? "INCOMING CALL" : "IN CALL", 62, 2,
@@ -831,17 +1036,18 @@ void drawCall(uint8_t state, const char* label) {
         drawCenteredText(clean, 112, 2, COLOR_TEXT);
     }
     drawCenteredText("SHORT PRESS: DECLINE", 186, 1, COLOR_DIM);
-    drawRing();
+    drawRing(now);
     drawBatteryBadge();
 }
 
-void drawNav(uint8_t maneuver, uint16_t distanceM, uint16_t etaMin) {
+void drawNav(uint8_t maneuver, uint16_t distanceM, uint16_t etaMin,
+             uint32_t now) {
     gfx->fillScreen(COLOR_BG);
     drawEta(etaMin);
     drawGlyph(maneuver);
     drawCenteredText(shortLabel(maneuver), TURN_LABEL_Y, 2, COLOR_INK);
     drawDistance(distanceM, DISTANCE_Y, 3);
-    drawRing();
+    drawRing(now);
     drawBatteryBadge();
 }
 
@@ -921,7 +1127,7 @@ void updateNav(uint8_t maneuver, uint16_t distanceM, uint16_t etaMin,
     if (batteryChanged) {
         clearBatteryBadgeArea();
         drawBatteryBadge();
-        drawRing();
+        drawRing(now);
     }
 }
 
@@ -979,7 +1185,7 @@ uint8_t statusLinesFor(Screen screen, StatusLine out[STATUS_MAX_LINES]) {
 
 void startStatusScreen(Screen screen, uint32_t now) {
     gfx->fillScreen(COLOR_BG);
-    drawRing();
+    drawRing(now);
     drawBatteryBadge();
     statusLineCount = statusLinesFor(screen, statusLines);
     for (uint8_t i = 0; i < STATUS_MAX_LINES; ++i) statusDrawnChars[i] = 0;
@@ -1022,7 +1228,7 @@ void stepStatusScreen(uint32_t now) {
     }
 }
 
-void drawSplash(uint32_t elapsed, bool full) {
+void drawSplash(uint32_t elapsed, bool full, uint32_t now) {
     constexpr char LOGO[] = "ORBIT";
     constexpr int16_t LOGO_SIZE = 5;
     constexpr int16_t LOGO_Y = 84;
@@ -1035,7 +1241,7 @@ void drawSplash(uint32_t elapsed, bool full) {
         memset(splashLetterState, 0, sizeof(splashLetterState));
         splashSweepWidth = 0;
         splashVersionDrawn = false;
-        drawRing();
+        drawRing(now);
         drawBatteryBadge();
     }
 
@@ -1085,6 +1291,7 @@ const char* screenName(Screen screen) {
         case Screen::NAV: return "NAV";
         case Screen::CALL: return "CALL";
         case Screen::CLOCK: return "CLOCK";
+        case Screen::CHARGING: return "CHARGING";
         case Screen::NONE:
         default: return "NONE";
     }
@@ -1106,6 +1313,7 @@ bool begin(const char* version) {
 
     batteryValid = orbit::battery::valid();
     batteryPercent = orbit::battery::percent();
+    batteryCharging = orbit::battery::charging();
     drawnBatteryValid = batteryValid;
     drawnBatteryPercent = batteryPercent;
 
@@ -1114,7 +1322,7 @@ bool begin(const char* version) {
     splashNextMs = splashStartMs + SPLASH_FRAME_MS;
     drawnLink = false;
     drawnScreen = Screen::SPLASH;
-    drawSplash(0, true);
+    drawSplash(0, true, splashStartMs);
     return true;
 }
 
@@ -1237,6 +1445,17 @@ void render(uint32_t now) {
 
     batteryValid = orbit::battery::valid();
     batteryPercent = orbit::battery::percent();
+    batteryCharging = orbit::battery::charging();
+
+    const bool chargeStarted = batteryCharging && !chargePrevious;
+    chargePrevious = batteryCharging;
+    if (chargeStarted) {
+        chargeScreenUntilMs = now + CHARGE_SCREEN_MS;
+        chargeAnimNextMs = now;
+    }
+    const bool chargeAnimDue =
+        batteryCharging && static_cast<int32_t>(now - chargeAnimNextMs) >= 0;
+    if (chargeAnimDue) chargeAnimNextMs = now + CHARGE_ANIM_MS;
 
     // Consume a phone wall-clock sync, if any.
     bool hasTimeUpdate = false;
@@ -1302,12 +1521,17 @@ void render(uint32_t now) {
         base = Screen::JOURNEY_WAITING;
     }
 
-    const Screen screen = callState != 0 ? Screen::CALL : base;
-    if (screen != Screen::NAV && navMorphActive) navMorphActive = false;
-    if (!isStatusScreen(screen) && statusAnimActive) statusAnimActive = false;
+    const Screen baseScreen = callState != 0 ? Screen::CALL : base;
+    const bool chargeScreenActive =
+        batteryCharging && static_cast<int32_t>(chargeScreenUntilMs - now) >= 0;
+    const Screen screen =
+        chargeScreenActive ? Screen::CHARGING : baseScreen;
+    if (baseScreen != Screen::NAV && navMorphActive) navMorphActive = false;
+    if (!isStatusScreen(baseScreen) && statusAnimActive) statusAnimActive = false;
     const bool batteryChanged =
         batteryValid != drawnBatteryValid ||
         (batteryValid && batteryPercent != drawnBatteryPercent);
+    const bool chargingChanged = batteryCharging != drawnBatteryCharging;
     const uint32_t clockSecond = clockSynced ? localSecondOfDay(now) : 0;
 
     bool redraw = screen != drawnScreen;
@@ -1329,6 +1553,7 @@ void render(uint32_t now) {
             splashNextMs = now + SPLASH_FRAME_MS;
             redraw = true;
         }
+        if (screen == Screen::CHARGING && chargeAnimDue) redraw = true;
         if (screen == Screen::NAV && navMorphActive &&
             static_cast<int32_t>(now - navMorphNextMs) >= 0) {
             redraw = true;
@@ -1338,10 +1563,13 @@ void render(uint32_t now) {
             redraw = true;
         }
         if (batteryChanged) redraw = true;
+        if (chargingChanged) redraw = true;
     }
 
     const bool screenChanged = screen != drawnScreen;
     if (!redraw) {
+        // Sparkle animation only touches the outer ring between base redraws.
+        if (chargeAnimDue && screen != Screen::CHARGING) drawRing(now);
         if (linkUp != drawnLink) {
             drawnLink = linkUp;
             Serial.printf("[lcd] link=%u\n", linkUp ? 1 : 0);
@@ -1355,6 +1583,9 @@ void render(uint32_t now) {
         Serial.printf("[lcd] screen=%s link=%u\n",
                       screenName(screen), linkUp ? 1 : 0);
     }
+    const bool callChanged =
+        callState != drawnCallState ||
+        strncmp(callLabel, drawnCallLabel, sizeof(callLabel)) != 0;
     switch (screen) {
         case Screen::WAITING:
         case Screen::START_RECORDING:
@@ -1367,7 +1598,7 @@ void render(uint32_t now) {
                 if (batteryChanged) {
                     clearBatteryBadgeArea();
                     drawBatteryBadge();
-                    drawRing();
+                    drawRing(now);
                 }
             }
             break;
@@ -1383,7 +1614,7 @@ void render(uint32_t now) {
                     drawMorphFrame(now);
                 }
             } else {
-                drawNav(navManeuver, navDistance, navEta);
+                drawNav(navManeuver, navDistance, navEta, now);
             }
             drawnManeuver = navManeuver;
             drawnDistance = navDistance;
@@ -1391,18 +1622,20 @@ void render(uint32_t now) {
             break;
         }
         case Screen::CALL:
-            drawnCallState = callState;
-            memcpy(drawnCallLabel, callLabel, sizeof(drawnCallLabel));
-            drawCall(callState, callLabel);
+            if (screenChanged || callChanged || batteryChanged) {
+                drawnCallState = callState;
+                memcpy(drawnCallLabel, callLabel, sizeof(drawnCallLabel));
+                drawCall(callState, callLabel, now);
+            }
             break;
         case Screen::CLOCK:
             if (screenChanged || clockSynced != drawnClockSynced) {
-                drawClock(clockSecond);
+                drawClock(clockSecond, now);
             } else {
                 if (batteryChanged) {
                     clearBatteryBadgeArea();
                     drawBatteryBadge();
-                    drawRing();
+                    drawRing(now);
                 }
                 if (clockSynced && clockSecond != drawnClockSecond) {
                     drawClockTime(clockSecond);
@@ -1413,14 +1646,25 @@ void render(uint32_t now) {
             break;
         case Screen::SPLASH:
             splashNextMs = now + SPLASH_FRAME_MS;
-            drawSplash(now - splashStartMs, screenChanged || batteryChanged);
+            drawSplash(now - splashStartMs, screenChanged || batteryChanged,
+                       now);
+            break;
+        case Screen::CHARGING:
+            chargeAnimNextMs = now + CHARGE_ANIM_MS;
+            drawChargingScreen(now, screenChanged);
             break;
         case Screen::NONE:
         default:
             break;
     }
+    if (screen != Screen::CHARGING &&
+        (chargeAnimDue || chargingChanged) && !screenChanged) {
+        // Charging sparkles live on the ring only; leave the middle alone.
+        drawRing(now);
+    }
     drawnBatteryValid = batteryValid;
     drawnBatteryPercent = batteryPercent;
+    drawnBatteryCharging = batteryCharging;
 }
 
 }  // namespace orbit::display

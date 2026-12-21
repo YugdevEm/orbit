@@ -3,11 +3,24 @@
 #include <Arduino.h>
 
 #ifndef ORBIT_BATTERY_ADC_PIN
-#define ORBIT_BATTERY_ADC_PIN 1
+#define ORBIT_BATTERY_ADC_PIN 2
 #endif
 
 #ifndef ORBIT_BATTERY_DIVIDER
 #define ORBIT_BATTERY_DIVIDER 2.0f
+#endif
+
+// USB/charger presence sense. Feed the board's 5V pin through a 4.7 kΩ /
+// 7.5 kΩ divider into GPIO4 (the internal pull-down is enabled, so an
+// unwired pin reads 0). USB 5 V reads ~2.9 V; on battery the 5V pin sits at
+// roughly the cell voltage minus the BAT60 diode drop, reading ~2.3 V. The
+// threshold sits between those levels. Set the pin to -1 to disable.
+#ifndef ORBIT_CHARGE_SENSE_PIN
+#define ORBIT_CHARGE_SENSE_PIN 4
+#endif
+
+#ifndef ORBIT_CHARGE_SENSE_MV
+#define ORBIT_CHARGE_SENSE_MV 2550
 #endif
 
 namespace orbit::battery {
@@ -20,6 +33,20 @@ constexpr uint32_t LOG_MS = 60000;
 constexpr uint16_t MIN_BATTERY_MV = 2500;
 constexpr uint16_t MAX_BATTERY_MV = 4350;
 constexpr uint16_t MAX_SAMPLE_SPREAD_MV = 120;
+
+// One ADC window per SAMPLE_MS: SAMPLE_COUNT reads spaced SAMPLE_GAP_MS apart
+// (~0.4 s) so a window spans several display frames and BLE events instead of
+// aliasing them into a single microsecond burst. The SAMPLE_TRIM lowest and
+// highest readings are dropped before averaging; the spread of the remaining
+// middle readings is the stability check.
+constexpr uint8_t SAMPLE_COUNT = 17;
+constexpr uint8_t SAMPLE_TRIM = 4;
+constexpr uint32_t SAMPLE_GAP_MS = 25;
+
+constexpr int8_t CHARGE_PIN = ORBIT_CHARGE_SENSE_PIN;
+constexpr uint16_t CHARGE_PRESENT_MV = ORBIT_CHARGE_SENSE_MV;
+constexpr uint16_t CHARGE_ABSENT_MV = ORBIT_CHARGE_SENSE_MV - 50;
+constexpr uint32_t CHARGE_POLL_MS = 200;
 
 struct Point {
     uint16_t mv;
@@ -34,6 +61,10 @@ constexpr Point CURVE[] = {
 };
 
 bool sampled = false;
+uint16_t sampleBuf[SAMPLE_COUNT];
+uint8_t sampleIndex = 0;
+bool sampleWindowOpen = false;
+uint32_t lastSampleStepMs = 0;
 bool validState = false;
 uint8_t percentState = 0;
 uint16_t millivoltsState = 0;
@@ -42,6 +73,14 @@ uint32_t lastLogMs = 0;
 bool loggedOnce = false;
 bool loggedValid = false;
 uint8_t loggedPercent = 0xFF;
+
+bool usbPolled = false;
+uint32_t lastUsbPollMs = 0;
+uint16_t usbMillivoltsState = 0;
+bool usbPresent = false;
+bool chargeState = false;
+bool loggedCharge = false;
+bool testChargingState = false;
 
 uint8_t percentFor(uint16_t mv) {
     if (mv >= CURVE[0].mv) return 100;
@@ -59,6 +98,40 @@ uint8_t percentFor(uint16_t mv) {
     return 0;
 }
 
+void pollUsb(uint32_t now) {
+#if ORBIT_CHARGE_SENSE_PIN >= 0
+    if (usbPolled && now - lastUsbPollMs < CHARGE_POLL_MS) return;
+    usbPolled = true;
+    lastUsbPollMs = now;
+
+    uint32_t sum = 0;
+    for (int i = 0; i < 4; ++i) {
+        sum += static_cast<uint16_t>(analogReadMilliVolts(CHARGE_PIN));
+    }
+    const uint16_t mv = static_cast<uint16_t>(sum / 4);
+    usbMillivoltsState = mv;
+    // Hysteresis keeps a noisy USB cable or battery sag from flickering.
+    usbPresent = usbPresent ? (mv >= CHARGE_ABSENT_MV)
+                            : (mv >= CHARGE_PRESENT_MV);
+#else
+    (void)now;
+#endif
+}
+
+void updateChargeLog() {
+    const bool next = usbPresent && validState;
+    if (next == chargeState && loggedCharge) return;
+    const bool changed = next != chargeState;
+    chargeState = next;
+    loggedCharge = true;
+    if (changed || chargeState) {
+        Serial.printf("[bat] charging=%u (usb %u mV, battery %u mV)\n",
+                      chargeState ? 1 : 0,
+                      static_cast<unsigned>(usbMillivoltsState),
+                      static_cast<unsigned>(millivoltsState));
+    }
+}
+
 }  // namespace
 
 void begin() {
@@ -71,27 +144,67 @@ void begin() {
 #else
     Serial.println("[bat] disabled (ORBIT_BATTERY_ADC_PIN < 0)");
 #endif
+
+#if ORBIT_CHARGE_SENSE_PIN >= 0
+    // The internal pull-down keeps an unwired sense pin at 0 V instead of
+    // letting a floating input trip the threshold.
+    pinMode(CHARGE_PIN, INPUT_PULLDOWN);
+    analogSetPinAttenuation(CHARGE_PIN, ADC_11db);
+    Serial.printf("[bat] charge sense GPIO%d, threshold %u mV\n",
+                  static_cast<int>(CHARGE_PIN),
+                  static_cast<unsigned>(CHARGE_PRESENT_MV));
+#else
+    Serial.println("[bat] charge sense disabled");
+#endif
 }
 
 void update(uint32_t now) {
+    pollUsb(now);
 #if ORBIT_BATTERY_ADC_PIN >= 0
-    if (sampled && now - lastSampleMs < SAMPLE_MS) return;
-    lastSampleMs = now;
-    sampled = true;
-
-    uint32_t sum = 0;
-    uint16_t minMv = 0xFFFF;
-    uint16_t maxMv = 0;
-    for (int i = 0; i < 8; ++i) {
-        const uint16_t mv = static_cast<uint16_t>(analogReadMilliVolts(PIN));
-        sum += mv;
-        if (mv < minMv) minMv = mv;
-        if (mv > maxMv) maxMv = mv;
+    if (!sampleWindowOpen && sampled && now - lastSampleMs < SAMPLE_MS) {
+        updateChargeLog();
+        return;
     }
-    const uint16_t pinMv = static_cast<uint16_t>(sum / 8);
+    if (!sampleWindowOpen) {
+        lastSampleMs = now;
+        lastSampleStepMs = now;
+        sampled = true;
+        sampleWindowOpen = true;
+        sampleIndex = 0;
+    }
+    if (now - lastSampleStepMs < SAMPLE_GAP_MS) {
+        updateChargeLog();
+        return;
+    }
+    lastSampleStepMs = now;
+    sampleBuf[sampleIndex++] =
+        static_cast<uint16_t>(analogReadMilliVolts(PIN));
+    if (sampleIndex < SAMPLE_COUNT) {
+        updateChargeLog();
+        return;
+    }
+    sampleWindowOpen = false;
+
+    // Sort the window, then average the middle readings so isolated load
+    // spikes or ADC outliers cannot drag the result.
+    for (uint8_t i = 1; i < SAMPLE_COUNT; ++i) {
+        const uint16_t key = sampleBuf[i];
+        uint8_t j = i;
+        while (j > 0 && sampleBuf[j - 1] > key) {
+            sampleBuf[j] = sampleBuf[j - 1];
+            --j;
+        }
+        sampleBuf[j] = key;
+    }
+    constexpr uint8_t lo = SAMPLE_TRIM;
+    constexpr uint8_t hi = SAMPLE_COUNT - SAMPLE_TRIM;
+    const uint16_t spreadMv = sampleBuf[hi - 1] - sampleBuf[lo];
+    uint32_t sum = 0;
+    for (uint8_t i = lo; i < hi; ++i) sum += sampleBuf[i];
+    const uint16_t pinMv = static_cast<uint16_t>(sum / (hi - lo));
     const uint16_t batteryMv =
         static_cast<uint16_t>(static_cast<float>(pinMv) * DIVIDER + 0.5f);
-    const bool stable = (maxMv - minMv) <= MAX_SAMPLE_SPREAD_MV;
+    const bool stable = spreadMv <= MAX_SAMPLE_SPREAD_MV;
     const bool ok = stable && batteryMv >= MIN_BATTERY_MV &&
                     batteryMv <= MAX_BATTERY_MV;
 
@@ -122,22 +235,29 @@ void update(uint32_t now) {
                           static_cast<unsigned>((millivoltsState % 1000) / 10),
                           static_cast<unsigned>(percentState),
                           static_cast<unsigned>(pinMv),
-                          static_cast<unsigned>(maxMv - minMv));
+                          static_cast<unsigned>(spreadMv));
         } else {
             Serial.printf("[bat] no valid battery: %u mV pin, %u mV battery, "
                           "spread %u mV\n",
                           static_cast<unsigned>(pinMv),
                           static_cast<unsigned>(batteryMv),
-                          static_cast<unsigned>(maxMv - minMv));
+                          static_cast<unsigned>(spreadMv));
         }
     }
 #else
     (void)now;
 #endif
+    updateChargeLog();
 }
 
 bool valid() { return validState; }
 uint8_t percent() { return percentState; }
 uint16_t millivolts() { return millivoltsState; }
+uint16_t usbMillivolts() { return usbMillivoltsState; }
+void setTestCharging(bool enabled) {
+    testChargingState = enabled;
+    Serial.printf("[bat] test charging=%u\n", enabled ? 1 : 0);
+}
+bool charging() { return chargeState || testChargingState; }
 
 }  // namespace orbit::battery

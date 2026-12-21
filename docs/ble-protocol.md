@@ -5,14 +5,15 @@ display (GATT **peripheral/server**). The phone scans for the service UUID,
 connects, and writes a compact navigation state. The display never receives
 images or JSON; it renders the maneuver from an enum.
 
-Status: **v1 implemented** in firmware `0.1.8` (advertise, NAV/APP/CALL/TIME
-write, STATUS notify with measured battery percent when a divider is wired,
-CMD indicate, serial log, GC9A01 render, recording/journey screens, call
-overlay, double-press clock, typed status and glyph-morph animations, boot
-logo animation) and app `0.3.4` (scan, connect, write, classify,
-mirrored-icon U-turn side, active Maps journey tracking, app-state screens,
-call overlay, button drop command, TIME sync). Bonding and the `CONFIG`
-characteristic are still open.
+Status: **v1 implemented** in firmware `0.1.9` (advertise, NAV/APP/CALL/TIME
+write, STATUS notify with measured battery percent and charging bit when the
+sense dividers are wired, CMD indicate, serial log, GC9A01 render,
+recording/journey screens, call overlay, double-press clock, full-screen
+charging animation with flowing ring sparkles, typed status and glyph-morph
+animations, boot logo animation) and app `0.3.4` (scan, connect, write, classify, mirrored-icon
+U-turn side, active Maps journey tracking, app-state screens, call overlay,
+button drop command, TIME sync). Bonding and the `CONFIG` characteristic are
+still open.
 
 ## 1. Roles and discovery
 
@@ -267,7 +268,7 @@ Rules:
 | 0 | 1 | protocol version | `0x01` |
 | 1 | 1 | firmware major | |
 | 2 | 1 | firmware minor | |
-| 3 | 1 | flags | bit0 display ready, bit1 bonded, bit2 charging (unused/unknown), bit3 low battery |
+| 3 | 1 | flags | bit0 display ready, bit1 bonded, bit2 charging, bit3 low battery |
 | 4 | 1 | battery percent | 0–100, `0xFF` unknown |
 | 5 | 2 | last seq | low 16 bits of the last accepted `NAV` seq |
 | 7 | 1 | reserved | `0x00` |
@@ -276,12 +277,25 @@ Notified after each accepted frame and at least every 2 s; Read returns the same
 8 bytes. The phone treats a missing STATUS for 5 s as a stale link, but keeps
 the GATT connection until the supervision timeout.
 
-Battery percent comes from a 10 kΩ / 10 kΩ divider on `BATTERY+` to GPIO 1
+Battery percent comes from a 10 kΩ / 10 kΩ divider on `BATTERY+` to GPIO 2
 (`ORBIT_BATTERY_ADC_PIN` / `ORBIT_BATTERY_DIVIDER` in `firmware/platformio.ini`)
-mapped with a typical 1S Li-ion curve (4.2 V = 100%, 3.0 V = 0%); `0xFF` means
-no valid reading. Low-battery flag bit3 is set when the reading is <= 15%.
-Charging status is not exposed by the board documentation, so bit2 is always
-clear. The 450 mAh capacity affects runtime, not percent mapping.
+with a 100 nF cap from GPIO 2 to GND, mapped with a typical 1S Li-ion curve
+(4.2 V = 100%, 3.0 V = 0%); `0xFF` means no valid reading. Each 5 s window is
+the trimmed mean of 17 ADC samples spaced 25 ms apart (~0.4 s): the 4 lowest
+and 4 highest are dropped, the middle 9 are averaged, and the reading is
+rejected as invalid if that middle-9 spread exceeds 120 mV. Valid voltages are
+smoothed 3:1 for display. Low-battery flag bit3 is set when the reading is <=
+15%.
+Charging flag bit2 is set when the 5V-pin sense divider on GPIO 4 reports USB
+power and the battery reading is valid. That sense divider is 4.7 kΩ from the
+board's `5V` pin to GPIO 4 and 7.5 kΩ to GND (internal pull-down enabled),
+about 2.9 V on USB versus about 2.3 V on battery only; threshold
+`ORBIT_CHARGE_SENSE_MV=2550` with 50 mV hysteresis. On battery power the
+board's 5V pin sits below USB 5 V because the cell feeds it through the BAT60
+diode, so a simple divider works but must be above the threshold margin. The
+500 mAh (KP 682030 3.7 V) capacity affects runtime, not percent mapping. On
+the tested SuperMini GPIO 3 had no onboard VBUS divider, so the external
+GPIO 4 divider is required for reliable charging detection.
 
 ## 9. Connection lifecycle
 
@@ -393,14 +407,24 @@ Manifest:
   percentage, leaving a black gap for the remainder (100% closes the circle).
   Green above 70%, orange 25–70% (including 50–70%), red below 25%; unknown
   battery clears the ring. It updates when the next battery sample changes.
+- While charging, bright white/green sparkles flow clockwise over the filled
+  part of the ring. When charging starts, the entire screen is replaced for
+  3 s with a large green battery icon (no card/overlay): its fill level follows
+  the measured percentage and contains flowing water waves, rising bubbles and
+  a white lightning bolt, with twinkling stars around the icon. Frames update
+  only the moving star boxes and battery interior so the screen never flashes
+  black between frames. After 3 s the latest screen is painted from the current
+  NAV/call/clock/app state. The ring sparkles remain active while charging
+  continues.
 - While a call is ringing or active, the panel shows `INCOMING CALL` or
   `IN CALL`, the caller label (or `UNKNOWN CALLER` / `CONNECTED`), and
   `SHORT PRESS: DECLINE`. The call screen overrides navigation/status and
   restores the current screen when the call ends.
-- Double press toggles the local clock screen (`LOCAL TIME`, `HH:MM:SS`,
-  seconds updating every second without a full-screen clear, plus the battery
-  badge and battery ring). Double press again returns to the maps/status screen;
-  calls still override the clock and restore it after the call ends.
+- Double press toggles the local clock screen (`LOCAL TIME`, 12-hour
+  `hh:mm:ss` with `AM`/`PM` beneath it; seconds update every second without a
+  full-screen clear, with the battery badge and battery ring). Double press
+  again returns to the maps/status screen; calls still override the clock and
+  restore it after the call ends.
 - At boot the `ORBIT` logo animates in letter by letter (white flash settling
   to amber) with a sweeping underline and then the version; the splash is
   replaced after ~3 s by `WAITING / FOR PHONE` if no app has connected, or
@@ -410,7 +434,7 @@ Manifest:
 
 ### Physical button (v1)
 
-The button is active-low between `ORBIT_BUTTON_PIN` (default GPIO 4) and GND,
+The button is active-low between `ORBIT_BUTTON_PIN` (default GPIO 5) and GND,
 using the internal pull-up.
 
 | Gesture | While ON | While OFF |
@@ -502,9 +526,16 @@ display short press during call -> CMD 0x01 -> TelecomManager.endCall()
   Physical button test: short press with no call ignored; long press turns the
   display off, long press wakes it, early release stays off.
 - Clock test: connect app → TIME write logged in firmware serial; double press
-  toggles `LOCAL TIME` with ticking seconds 12:34:56 → double press returns to
-  the maps/status screen. Incoming call overrides clock; single press drops
-  the call and ended restores the clock if still selected.
+  toggles `LOCAL TIME` with ticking 12-hour seconds `12:34:56 PM` → double
+  press returns to the maps/status screen. Incoming call overrides clock;
+  single press drops the call and ended restores the clock if still selected.
+- Charging test: with battery and USB-sense dividers fitted, boot on USB →
+  full-screen water-filled battery + stars animation appears for ~3 s then
+  restores the splash/latest screen, ring sparkles keep flowing, STATUS bit2
+  is set. Unplug USB → charging clears and sparkles stop; replug → animation
+  appears again. Without the USB-sense divider (GPIO 4 reads ~0 mV), `g` in
+  the serial monitor simulates charging and `s` prints the battery/USB
+  millivolt diagnostics; `p` probes GPIO 1–7 to see which pins carry dividers.
 
 ## 15. Implementation status
 
@@ -525,6 +556,8 @@ display short press during call -> CMD 0x01 -> TelecomManager.endCall()
 | 5 s heartbeat reuse | `RecordingService` | done, active journey included |
 | Advertise + NAV/APP/CALL/STATUS/CMD + serial log | `firmware/src/main.cpp` | done |
 | GC9A01 render + status screens + call overlay | `firmware/src/display.cpp` | done |
+| Battery percent, badge + ring gauge, STATUS battery byte/bit3 | `firmware/src/battery.cpp`, `display.cpp` | done; GPIO 2 divider + 100 nF verified (spread ~0–2 mV) |
+| Full-screen charging animation + ring sparkles + STATUS bit2 | `firmware/src/display.cpp`, `battery.cpp` | done; GPIO 4 USB-sense divider wiring pending (pin reads ~0 mV) |
 | Physical button + deep sleep/wake | `firmware/src/main.cpp` | done, hardware wake/backlight check pending |
 | Bonding / pairing button | both | **not started (step 8)** |
 
