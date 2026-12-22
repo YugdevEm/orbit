@@ -1,0 +1,275 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1150" viewBox="0 0 1600 1150">
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto">
+      <path d="M0,0 L8,3 L0,6 z" fill="#333"/>
+    </marker>
+    <style>
+      .box    { fill:#ffffff; stroke:#333; stroke-width:2; }
+      .board  { fill:#eef2f7; stroke:#333; stroke-width:3; }
+      .panel  { fill:#fafafa; stroke:#999; stroke-width:1.5; }
+      .note   { fill:#fff8e1; stroke:#e0b000; stroke-width:1.5; }
+      .wire   { stroke:#333; stroke-width:2; fill:none; }
+      .pin    { font-family:Helvetica,Arial,sans-serif; font-size:14px; fill:#111; }
+      .net    { font-family:Helvetica,Arial,sans-serif; font-size:13px; font-weight:bold; fill:#0645ad; }
+      .comp   { font-family:Helvetica,Arial,sans-serif; font-size:15px; font-weight:bold; fill:#111; }
+      .small  { font-family:Helvetica,Arial,sans-serif; font-size:12px; fill:#444; }
+      .h2     { font-family:Helvetica,Arial,sans-serif; font-size:19px; font-weight:bold; fill:#111; }
+      .title  { font-family:Helvetica,Arial,sans-serif; font-size:26px; font-weight:bold; fill:#111; }
+      .body   { font-family:Helvetica,Arial,sans-serif; font-size:14px; fill:#222; }
+      .gnd    { stroke:#333; stroke-width:2; fill:none; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="1600" height="1150" fill="#ffffff"/>
+  <text x="40" y="42" class="title">Orbit wiring — ESP32-S3 SuperMini + GC9A01 + battery/charging sense</text>
+  <text x="40" y="64" class="small">Rev 2026-12-22 · net-label schematic · see docs/hardware-wiring.md for the connection table and low-battery notes</text>
+
+  <!-- ================= POWER PATH ================= -->
+  <rect x="40" y="70" width="560" height="430" rx="8" class="panel"/>
+  <text x="60" y="102" class="h2">Power path (on the SuperMini board)</text>
+
+  <rect x="60" y="130" width="140" height="60" rx="4" class="box"/>
+  <text x="130" y="156" text-anchor="middle" class="comp">USB-C</text>
+  <text x="130" y="176" text-anchor="middle" class="small">5 V VBUS</text>
+
+  <rect x="280" y="130" width="140" height="60" rx="4" class="box"/>
+  <text x="350" y="156" text-anchor="middle" class="comp">5V rail</text>
+  <text x="350" y="176" text-anchor="middle" class="small">VBUS, or Vbat − 0.3 V</text>
+
+  <rect x="60" y="250" width="140" height="60" rx="4" class="box"/>
+  <text x="130" y="276" text-anchor="middle" class="comp">TP4054</text>
+  <text x="130" y="296" text-anchor="middle" class="small">charger (100/300 mA)</text>
+
+  <rect x="60" y="350" width="140" height="60" rx="4" class="box"/>
+  <text x="130" y="376" text-anchor="middle" class="comp">B+ / B−</text>
+  <text x="130" y="396" text-anchor="middle" class="small">1S Li-ion cell</text>
+
+  <rect x="195" y="270" width="80" height="50" rx="4" class="box"/>
+  <text x="235" y="292" text-anchor="middle" class="comp">BAT60B</text>
+  <text x="235" y="310" text-anchor="middle" class="small">Schottky</text>
+
+  <rect x="280" y="250" width="140" height="60" rx="4" class="box"/>
+  <text x="350" y="276" text-anchor="middle" class="comp">ME6217C33</text>
+  <text x="350" y="296" text-anchor="middle" class="small">3.3 V LDO</text>
+
+  <rect x="450" y="250" width="120" height="60" rx="4" class="box"/>
+  <text x="510" y="276" text-anchor="middle" class="comp">3V3 rail</text>
+  <text x="510" y="296" text-anchor="middle" class="small">ESP32 + panel</text>
+
+  <line x1="200" y1="160" x2="278" y2="160" class="wire" marker-end="url(#arrow)"/>
+  <line x1="130" y1="190" x2="130" y2="248" class="wire" marker-end="url(#arrow)"/>
+  <line x1="130" y1="310" x2="130" y2="348" class="wire" marker-end="url(#arrow)"/>
+  <line x1="200" y1="380" x2="235" y2="380" class="wire"/>
+  <line x1="235" y1="380" x2="235" y2="322" class="wire" marker-end="url(#arrow)"/>
+  <line x1="235" y1="270" x2="235" y2="160" class="wire"/>
+  <line x1="235" y1="160" x2="278" y2="160" class="wire" marker-end="url(#arrow)"/>
+  <line x1="350" y1="190" x2="350" y2="248" class="wire" marker-end="url(#arrow)"/>
+  <line x1="420" y1="280" x2="448" y2="280" class="wire" marker-end="url(#arrow)"/>
+
+  <text x="60" y="440" class="body">• No boost: on battery the 5V rail is the cell voltage minus the BAT60 drop.</text>
+  <text x="60" y="462" class="body">• The LDO needs headroom; below ~3.7 V cell the 3V3 rail sags under load.</text>
+  <text x="60" y="484" class="body">• TP4054 charges from USB; there is no over-discharge protection on the board.</text>
+
+  <!-- ================= BOARD ================= -->
+  <rect x="640" y="70" width="560" height="800" rx="8" class="panel"/>
+  <text x="660" y="102" class="h2">ESP32-S3 SuperMini</text>
+
+  <rect x="760" y="140" width="340" height="620" rx="6" class="board"/>
+  <text x="930" y="176" text-anchor="middle" class="comp">ESP32-S3 SuperMini</text>
+  <text x="930" y="196" text-anchor="middle" class="small">4 MB flash · native USB · 3.3 V logic</text>
+
+  <!-- left pins -->
+  <line x1="760" y1="230" x2="700" y2="230" class="wire"/>
+  <text x="770" y="235" class="pin">5V</text>
+  <text x="690" y="235" text-anchor="end" class="net">5V</text>
+
+  <line x1="760" y1="270" x2="700" y2="270" class="wire"/>
+  <text x="770" y="275" class="pin">GND</text>
+  <text x="690" y="275" text-anchor="end" class="net">GND</text>
+
+  <line x1="760" y1="310" x2="700" y2="310" class="wire"/>
+  <text x="770" y="315" class="pin">3V3</text>
+  <text x="690" y="315" text-anchor="end" class="net">3V3</text>
+
+  <line x1="760" y1="400" x2="700" y2="400" class="wire"/>
+  <text x="770" y="405" class="pin">GPIO2</text>
+  <text x="690" y="405" text-anchor="end" class="net">BAT_SENSE</text>
+
+  <line x1="760" y1="470" x2="700" y2="470" class="wire"/>
+  <text x="770" y="475" class="pin">GPIO4</text>
+  <text x="690" y="475" text-anchor="end" class="net">USB_SENSE</text>
+
+  <line x1="760" y1="540" x2="700" y2="540" class="wire"/>
+  <text x="770" y="545" class="pin">GPIO5</text>
+  <text x="690" y="545" text-anchor="end" class="net">BUTTON</text>
+
+  <!-- bottom battery pads -->
+  <line x1="830" y1="760" x2="830" y2="810" class="wire"/>
+  <text x="830" y="830" text-anchor="middle" class="net">BAT+</text>
+  <line x1="980" y1="760" x2="980" y2="810" class="wire"/>
+  <text x="980" y="830" text-anchor="middle" class="net">BAT− / GND</text>
+
+  <!-- right pins -->
+  <line x1="1100" y1="210" x2="1160" y2="210" class="wire"/>
+  <text x="1090" y="215" text-anchor="end" class="pin">GPIO12</text>
+  <text x="1170" y="215" class="net">SCL</text>
+
+  <line x1="1100" y1="250" x2="1160" y2="250" class="wire"/>
+  <text x="1090" y="255" text-anchor="end" class="pin">GPIO11</text>
+  <text x="1170" y="255" class="net">SDA</text>
+
+  <line x1="1100" y1="290" x2="1160" y2="290" class="wire"/>
+  <text x="1090" y="295" text-anchor="end" class="pin">GPIO10</text>
+  <text x="1170" y="295" class="net">CS</text>
+
+  <line x1="1100" y1="330" x2="1160" y2="330" class="wire"/>
+  <text x="1090" y="335" text-anchor="end" class="pin">GPIO9</text>
+  <text x="1170" y="335" class="net">DC</text>
+
+  <line x1="1100" y1="370" x2="1160" y2="370" class="wire"/>
+  <text x="1090" y="375" text-anchor="end" class="pin">GPIO8</text>
+  <text x="1170" y="375" class="net">RST</text>
+
+  <line x1="1100" y1="430" x2="1160" y2="430" class="wire"/>
+  <text x="1090" y="435" text-anchor="end" class="pin">3V3</text>
+  <text x="1170" y="435" class="net">3V3</text>
+
+  <line x1="1100" y1="470" x2="1160" y2="470" class="wire"/>
+  <text x="1090" y="475" text-anchor="end" class="pin">GND</text>
+  <text x="1170" y="475" class="net">GND</text>
+
+  <text x="660" y="862" class="small">Pins: display 8–12 · button 5 · LED 48 · USB sense 4 · battery 2</text>
+
+  <!-- ================= DISPLAY ================= -->
+  <rect x="1240" y="70" width="320" height="620" rx="8" class="panel"/>
+  <text x="1260" y="102" class="h2">GC9A01 round LCD</text>
+
+  <rect x="1320" y="140" width="220" height="380" rx="6" class="board"/>
+  <text x="1430" y="318" text-anchor="middle" class="comp">GC9A01</text>
+  <text x="1430" y="340" text-anchor="middle" class="small">240 × 240 IPS</text>
+
+  <line x1="1320" y1="210" x2="1260" y2="210" class="wire"/>
+  <text x="1330" y="215" class="pin">VCC</text>
+  <text x="1250" y="215" text-anchor="end" class="net">3V3</text>
+
+  <line x1="1320" y1="250" x2="1260" y2="250" class="wire"/>
+  <text x="1330" y="255" class="pin">GND</text>
+  <text x="1250" y="255" text-anchor="end" class="net">GND</text>
+
+  <line x1="1320" y1="290" x2="1260" y2="290" class="wire"/>
+  <text x="1330" y="295" class="pin">SCL</text>
+  <text x="1250" y="295" text-anchor="end" class="net">SCL</text>
+
+  <line x1="1320" y1="330" x2="1260" y2="330" class="wire"/>
+  <text x="1330" y="335" class="pin">SDA</text>
+  <text x="1250" y="335" text-anchor="end" class="net">SDA</text>
+
+  <line x1="1320" y1="370" x2="1260" y2="370" class="wire"/>
+  <text x="1330" y="375" class="pin">CS</text>
+  <text x="1250" y="375" text-anchor="end" class="net">CS</text>
+
+  <line x1="1320" y1="410" x2="1260" y2="410" class="wire"/>
+  <text x="1330" y="415" class="pin">DC</text>
+  <text x="1250" y="415" text-anchor="end" class="net">DC</text>
+
+  <line x1="1320" y1="450" x2="1260" y2="450" class="wire"/>
+  <text x="1330" y="455" class="pin">RST</text>
+  <text x="1250" y="455" text-anchor="end" class="net">RST</text>
+
+  <line x1="1320" y1="490" x2="1260" y2="490" class="wire"/>
+  <text x="1330" y="495" class="pin">BLK</text>
+  <text x="1250" y="495" text-anchor="end" class="net">3V3</text>
+
+  <text x="1260" y="556" class="body">• VCC from 3V3 — never 5 V on 3.3 V-only clones.</text>
+  <text x="1260" y="580" class="body">• BLK tied to 3V3: backlight is always on,</text>
+  <text x="1260" y="602" class="body">  including in deep sleep.</text>
+  <text x="1260" y="630" class="body">• SCL/SDA are SPI clock/data — swapping them</text>
+  <text x="1260" y="652" class="body">  gives a lit, blank panel.</text>
+
+  <!-- ================= BATTERY / DIVIDERS / BUTTON ================= -->
+  <rect x="40" y="540" width="560" height="580" rx="8" class="panel"/>
+  <text x="60" y="572" class="h2">Battery, sense dividers and button</text>
+
+  <rect x="60" y="600" width="160" height="80" rx="4" class="box"/>
+  <text x="140" y="628" text-anchor="middle" class="comp">1S Li-ion</text>
+  <text x="140" y="648" text-anchor="middle" class="small">3.7 V 500 mAh</text>
+  <text x="140" y="668" text-anchor="middle" class="small">KP 682030</text>
+  <line x1="220" y1="625" x2="250" y2="625" class="wire"/>
+  <text x="256" y="630" class="net">BAT+</text>
+  <line x1="220" y1="665" x2="250" y2="665" class="wire"/>
+  <text x="256" y="670" class="net">BAT−</text>
+
+  <!-- divider 1: BAT+ -> 10k -> GPIO2 -> 10k -> GND, 100nF -->
+  <text x="340" y="598" text-anchor="middle" class="net">BAT+</text>
+  <line x1="340" y1="606" x2="340" y2="620" class="wire"/>
+  <rect x="325" y="620" width="30" height="70" rx="3" class="box"/>
+  <text x="365" y="650" class="comp">R1</text>
+  <text x="365" y="668" class="small">10 kΩ</text>
+  <line x1="340" y1="690" x2="340" y2="730" class="wire"/>
+  <circle cx="340" cy="730" r="4" fill="#333"/>
+  <text x="340" y="716" text-anchor="middle" class="net">BAT_SENSE</text>
+  <rect x="325" y="750" width="30" height="70" rx="3" class="box"/>
+  <text x="365" y="780" class="comp">R2</text>
+  <text x="365" y="798" class="small">10 kΩ</text>
+  <line x1="340" y1="820" x2="340" y2="840" class="wire"/>
+  <line x1="325" y1="840" x2="355" y2="840" class="gnd"/>
+  <line x1="331" y1="848" x2="349" y2="848" class="gnd"/>
+  <line x1="336" y1="856" x2="344" y2="856" class="gnd"/>
+
+  <line x1="340" y1="730" x2="430" y2="730" class="wire"/>
+  <line x1="430" y1="730" x2="430" y2="770" class="wire"/>
+  <line x1="415" y1="770" x2="445" y2="770" class="gnd"/>
+  <line x1="415" y1="780" x2="445" y2="780" class="gnd"/>
+  <line x1="430" y1="780" x2="430" y2="840" class="wire"/>
+  <line x1="415" y1="840" x2="445" y2="840" class="gnd"/>
+  <line x1="421" y1="848" x2="439" y2="848" class="gnd"/>
+  <line x1="426" y1="856" x2="434" y2="856" class="gnd"/>
+  <text x="452" y="748" class="comp">C1</text>
+  <text x="452" y="766" class="small">100 nF</text>
+
+  <!-- divider 2: 5V -> 4.7k -> GPIO4 -> 7.5k -> GND -->
+  <text x="520" y="598" text-anchor="middle" class="net">5V</text>
+  <line x1="520" y1="606" x2="520" y2="620" class="wire"/>
+  <rect x="505" y="620" width="30" height="70" rx="3" class="box"/>
+  <text x="545" y="650" class="comp">R3</text>
+  <text x="545" y="668" class="small">4.7 kΩ</text>
+  <line x1="520" y1="690" x2="520" y2="730" class="wire"/>
+  <circle cx="520" cy="730" r="4" fill="#333"/>
+  <text x="520" y="716" text-anchor="middle" class="net">USB_SENSE</text>
+  <rect x="505" y="750" width="30" height="70" rx="3" class="box"/>
+  <text x="545" y="780" class="comp">R4</text>
+  <text x="545" y="798" class="small">7.5 kΩ</text>
+  <line x1="520" y1="820" x2="520" y2="840" class="wire"/>
+  <line x1="505" y1="840" x2="535" y2="840" class="gnd"/>
+  <line x1="511" y1="848" x2="529" y2="848" class="gnd"/>
+  <line x1="516" y1="856" x2="524" y2="856" class="gnd"/>
+
+  <!-- button -->
+  <text x="140" y="880" text-anchor="middle" class="net">BUTTON</text>
+  <line x1="140" y1="890" x2="140" y2="920" class="wire"/>
+  <rect x="120" y="920" width="40" height="40" rx="3" class="box"/>
+  <text x="140" y="946" text-anchor="middle" class="comp">SW1</text>
+  <line x1="140" y1="960" x2="140" y2="990" class="wire"/>
+  <line x1="125" y1="990" x2="155" y2="990" class="gnd"/>
+  <line x1="131" y1="998" x2="149" y2="998" class="gnd"/>
+  <line x1="136" y1="1006" x2="144" y2="1006" class="gnd"/>
+  <text x="172" y="938" class="small">momentary push-button</text>
+  <text x="172" y="958" class="small">GPIO5 → GND (internal pull-up)</text>
+
+  <text x="60" y="1040" class="body">GPIO2: BAT+ → 10 kΩ → GPIO2 → 10 kΩ → GND, 100 nF at the pin.</text>
+  <text x="60" y="1062" class="body">GPIO4: 5V → 4.7 kΩ → GPIO4 → 7.5 kΩ → GND (internal pull-down on).</text>
+  <text x="60" y="1084" class="body">Button: GPIO5 → GND, internal pull-up; RTC GPIO for deep-sleep wake.</text>
+  <text x="60" y="1106" class="body">Use a protected cell; the SuperMini has no over-discharge cutoff.</text>
+
+  <!-- ================= LOW-BATTERY NOTES ================= -->
+  <rect x="640" y="900" width="920" height="250" rx="8" class="note"/>
+  <text x="660" y="932" class="h2">Why it stops at low battery (backlight only / stuck on “O”)</text>
+  <text x="660" y="960" class="body">• No boost: on battery, 5V rail = Vcell − BAT60 drop (~0.3 V), then the ME6217C33 makes 3.3 V.</text>
+  <text x="660" y="986" class="body">• At ~3.6 V cell the LDO is in dropout; display + BLE current spikes sag 3V3 below the ESP32 brownout point.</text>
+  <text x="660" y="1012" class="body">• Result: reset loop — backlight only, or the splash freezes on the first letter (“O”). USB may not enumerate.</text>
+  <text x="660" y="1038" class="body">• Practical floor is ~3.7 V cell, although the 1S curve still calls 3.7 V ≈ 50%. Measure under load at B+, 5V and 3V3.</text>
+  <text x="660" y="1064" class="body">• A bad BAT60 or clone can drop far more than 0.3 V, shortening the usable range further.</text>
+  <text x="660" y="1090" class="body">• Fixes: protected cell + treat 3.7 V as empty; add 100–470 µF near 3V3; or a 1S buck-boost (TPS63020)</text>
+  <text x="660" y="1116" class="body">  to hold 3.3 V down to ~3.0 V. Do not run the cell below ~3.5 V; the board has no over-discharge cutoff.</text>
+</svg>

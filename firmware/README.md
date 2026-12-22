@@ -14,7 +14,10 @@ mirrors every frame, so a panel problem is never a blind spot.
 
 The wire contract lives in [`../docs/ble-protocol.md`](../docs/ble-protocol.md)
 and is mirrored in [`include/orbit_protocol.h`](include/orbit_protocol.h) and
-`android/.../ble/OrbitProtocol.kt`.
+`android/.../ble/OrbitProtocol.kt`. The full circuit diagram is
+[`../docs/orbit-schematic.svg`](../docs/orbit-schematic.svg) with connection
+tables and low-battery notes in
+[`../docs/hardware-wiring.md`](../docs/hardware-wiring.md).
 
 ## What it does
 
@@ -386,6 +389,15 @@ the GC9A01 pins (8–12) and LED (48).
   faintly lit. Deep sleep drops the ESP32 but not the panel supply. True
   zero-current OFF needs a hardware power latch/MOSFET on the panel supply;
   the button logic is ready for it.
+
+### "Backlight only or stuck on the ORBIT splash on battery"
+
+On a ~3.6 V cell this is usually power, not firmware: the SuperMini has no
+boost, so the `5V` rail is Vcell − BAT60B drop and the ME6217C33 LDO is in
+dropout. Display/BLE current spikes sag 3V3 into a reset loop. Measure the cell
+at `BATTERY+`, the `5V` pin and the `3V3` pin while it fails; if `3V3` drops
+below ~3.1–3.2 V, charge the cell (treat ~3.7 V as the floor) or add bulk
+capacitance / a buck-boost. Details and fixes: `../docs/hardware-wiring.md`.
 
 ### "Backlight is on but the screen is blank"
 
