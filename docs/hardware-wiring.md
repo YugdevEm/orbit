@@ -184,7 +184,7 @@ with `-DORBIT_CHARGE_SENSE_PIN=-1`; the battery gauge still works.
 | MC34063 SEPIC to 3.3 V | ₹30–50 in parts | Cheapest and ~70% efficient (no double conversion), but you build it: 220 µH inductor, Schottky, caps, two resistors. Noisy; add LC filtering. |
 | SY7088 buck-boost module to 3.3 V | ₹80–120 | Direct 3.3 V, best efficiency, but availability in India is hit-or-miss. |
 | 134N3P power-bank module (charge + 5 V boost) | ₹40–70 | All-in-one, but its charge current is often ~1 A — too high for a 500 mAh cell unless you verify/limit it. |
-| IP5306 module | ₹120–180 | Integrated charge + 5 V boost + fuel LEDs, but over budget and charge current is high. |
+| IP5306 module | ₹120–180 | Integrated charge + 5 V boost + fuel LEDs, over budget; charge current too high for 500 mAh and low-load auto-off can cut the board off. |
 
 Avoid **XL6009 / LM2577** (boost only) and **LM2596** (buck only): neither can
 hold 3.3 V across a 3.0–4.2 V cell. A 2-cell pack would need a different
@@ -194,6 +194,42 @@ A proper 1S buck-boost (TPS63020, or a cheap SY7088 module) feeding 3.3 V is
 still the best electrical solution if you can find one in budget; verify the
 board's BAT60B drop and LDO on the actual clone — some clones have a much
 larger drop or a weak LDO.
+
+### Runtime expectations (500 mAh cell, ~1 h 45 min now)
+
+The stock path stops at ~3.7 V, so only about half of the cell capacity is
+used. A boost to 5 V recovers the other half, but the extra conversion spends
+most of it again:
+
+| Supply | Usable cell | End-to-end efficiency | Estimated screen-on |
+|---|---|---|---|
+| Stock (BAT60 + LDO), cutoff ~3.7 V | ~250 mAh | ~90% | **1 h 45 min** (measured) |
+| Boost to 5 V + onboard LDO (MT3608 or IP5306) | ~450 mAh | ~55–60% | ~1 h 50 – 1 h 56 |
+| Buck-boost direct to 3.3 V (SY7088 / TPS63020) | ~450 mAh | ~85–88% | ~2 h 40 – 2 h 50 |
+| 1000 mAh cell + stock path | ~500 mAh | ~90% | ~3 h 30 |
+
+So the IP5306 / MT3608 route buys only **~5–15 minutes**: the extra 3.7→3.0 V
+cell range is mostly lost in the boost plus LDO. A direct 3.3 V buck-boost is
+the only supply change that meaningfully extends runtime.
+
+IP5306-specific caveats for this load:
+
+- Its **low-load auto-off** cuts the output when the load stays below ~45 mA
+  for ~30 s. Deep sleep or a heavily dimmed backlight can trip it, and the
+  module's own button — not the Orbit button — is needed to turn it back on.
+- Its charger is rated up to ~2.1 A, far too much for a 500 mAh cell; keep
+  using the board's TP4054 and use the IP5306 only as a boost, if at all.
+- It is a 5 V-only output, so the USB-sense divider must still move to the
+  USB-C VBUS pad as described above.
+
+Cheaper ways to add screen-on time without changing the converter:
+
+- **PWM the backlight** (`BLK` on a free GPIO instead of 3V3). The backlight is
+  a large share of the load; halving it adds roughly 15–30 min for ₹0.
+- **Lower the CPU clock / increase the BLE connection interval / slow the
+  display refresh** — small but free gains.
+- **Use a larger cell** (e.g. 1000–1200 mAh). This is the simplest way to
+  double runtime and costs less than a good buck-boost module.
 
 ## Bench verification log
 
