@@ -40,12 +40,20 @@ Bench hardware status:
   (~2.9 V on USB, ~2.3 V on battery only).
 - Physical button is on GPIO 5. There is no panel power latch yet: deep sleep
   drops the ESP32 but leaves the backlight supply powered.
+- **Battery boot issue:** at a ~3.6 V cell the board only shows backlight or
+  freezes on the ORBIT splash. The SuperMini has no boost converter; on battery
+  the `5V` rail is Vcell − BAT60B drop (~0.3 V), so the ME6217C33 LDO is in
+  dropout and display/BLE current spikes brown the ESP32 out. Treat ~3.7 V as
+  the usable floor; a 1S buck-boost is the proper fix. See
+  [docs/hardware-wiring.md](docs/hardware-wiring.md) and the full schematic
+  [docs/orbit-schematic.svg](docs/orbit-schematic.svg).
 
 Next: wire and verify the GPIO 4 USB-sense divider, ride-test the mounted
 display and real calls, confirm the SuperMini charge current for the 500 mAh
-cell, then step 8 bonding/pairing. Wiring diagrams, the 12-hour clock,
-troubleshooting and the serial commands (`s`, `p`, `g`, …) are in
-[firmware/README.md](firmware/README.md).
+cell, then step 8 bonding/pairing. The circuit diagram, connection tables and
+low-battery notes are in [docs/hardware-wiring.md](docs/hardware-wiring.md);
+the 12-hour clock, troubleshooting and the serial commands (`s`, `p`, `g`, …)
+are in [firmware/README.md](firmware/README.md).
 
 The logger still captures Google Maps navigation notifications and writes a
 replayable record of what the phone actually provides: title, text, subtext,
