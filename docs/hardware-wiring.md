@@ -140,9 +140,60 @@ Practical workaround and fixes:
   but the board will not run reliably there); charge before riding below that.
 - Add 100–470 µF of bulk capacitance near `3V3`/GND to ride out current spikes.
 - Use a protected cell; never let the board run the cell below ~3.5 V.
-- Proper fix: a 1S buck-boost (e.g. TPS63020) feeding 3V3 (or 5V) to hold
-  regulation down to ~3.0 V cell. Verify the board's BAT60B drop and LDO on
-  the actual clone — some clones have a much larger drop or a weak LDO.
+
+### Cheap fix (₹50–80): boost the cell to 5 V
+
+A TPS63020 buck-boost is overkill for this build. The cheapest practical fix is
+a commodity **MT3608 (or SX1308 / FP6291) boost module**, set to ~5.2 V, feeding
+the board's `5V` pin through a Schottky diode. The onboard ME6217C33 LDO then
+makes 3.3 V from ~5.0 V down to a ~3.0 V cell.
+
+```
+Cell B+ ──► MT3608 IN+        MT3608 OUT+ ──► SS34 ──► board 5V pin
+Cell B− ──► MT3608 IN−        MT3608 OUT− ──► GND
+```
+
+- Set the module to **5.2 V at OUT+** (measured with a multimeter) *before*
+  connecting the board. After the SS34/1N5819 drop the `5V` pin sees ~4.9–5.0 V,
+  which is also below USB 5 V, so USB wins and the boost cannot back-feed the
+  USB host.
+- The diode is not optional: without it, the boost and USB VBUS are tied
+  together and the boost can push current into the USB port.
+- Add **100 µF at the boost input and 100 µF at the output**. The boost is a
+  switcher; keep it and its inductor away from the GPIO 2 divider and the
+  display ribbon, or the battery ADC spread will grow.
+- MT3608 has ~1–2 mA quiescent current even in ESP32 deep sleep. Add a small
+  slide switch in the cell line (or use the module's EN pin) for storage.
+- Efficiency is roughly 60% end-to-end (boost ~85–90% × LDO 3.3/5.0), so
+  runtime drops ~30–40% versus a direct 3.3 V supply. Still fine for a ride;
+  the cell just needs charging sooner.
+
+**Important USB-sense change:** with a boost on the `5V` pin, that pin is ~5 V
+on battery too, so the existing `5V → 4.7 kΩ → GPIO 4` divider would report
+"USB present" all the time. Since the GPIO 4 divider is not wired yet, tap it
+from the **USB-C VBUS pad/pin at the connector** instead (the boost is blocked
+by its diode, so that point is 0 V on battery). Keep 4.7 kΩ/7.5 kΩ and the
+2550 mV threshold. If that pad is hard to reach, disable charging detection
+with `-DORBIT_CHARGE_SENSE_PIN=-1`; the battery gauge still works.
+
+### Other options under ₹150
+
+| Option | Approx. cost | Notes |
+|---|---|---|
+| MT3608 / SX1308 / FP6291 boost to 5 V + SS34 | ₹40–80 | **Recommended.** Easy, in stock everywhere, uses the onboard LDO. |
+| MC34063 SEPIC to 3.3 V | ₹30–50 in parts | Cheapest and ~70% efficient (no double conversion), but you build it: 220 µH inductor, Schottky, caps, two resistors. Noisy; add LC filtering. |
+| SY7088 buck-boost module to 3.3 V | ₹80–120 | Direct 3.3 V, best efficiency, but availability in India is hit-or-miss. |
+| 134N3P power-bank module (charge + 5 V boost) | ₹40–70 | All-in-one, but its charge current is often ~1 A — too high for a 500 mAh cell unless you verify/limit it. |
+| IP5306 module | ₹120–180 | Integrated charge + 5 V boost + fuel LEDs, but over budget and charge current is high. |
+
+Avoid **XL6009 / LM2577** (boost only) and **LM2596** (buck only): neither can
+hold 3.3 V across a 3.0–4.2 V cell. A 2-cell pack would need a different
+charger/balancer and is not cheaper.
+
+A proper 1S buck-boost (TPS63020, or a cheap SY7088 module) feeding 3.3 V is
+still the best electrical solution if you can find one in budget; verify the
+board's BAT60B drop and LDO on the actual clone — some clones have a much
+larger drop or a weak LDO.
 
 ## Bench verification log
 

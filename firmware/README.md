@@ -397,7 +397,9 @@ boost, so the `5V` rail is Vcell − BAT60B drop and the ME6217C33 LDO is in
 dropout. Display/BLE current spikes sag 3V3 into a reset loop. Measure the cell
 at `BATTERY+`, the `5V` pin and the `3V3` pin while it fails; if `3V3` drops
 below ~3.1–3.2 V, charge the cell (treat ~3.7 V as the floor) or add bulk
-capacitance / a buck-boost. Details and fixes: `../docs/hardware-wiring.md`.
+capacitance. The budget fix is an MT3608/SX1308 boost set to ~5.2 V through a
+Schottky into the 5V pin (₹50–80); a 1S buck-boost is better if budget allows.
+Details and fixes: `../docs/hardware-wiring.md`.
 
 ### "Backlight is on but the screen is blank"
 

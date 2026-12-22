@@ -44,7 +44,8 @@ Bench hardware status:
   freezes on the ORBIT splash. The SuperMini has no boost converter; on battery
   the `5V` rail is Vcell − BAT60B drop (~0.3 V), so the ME6217C33 LDO is in
   dropout and display/BLE current spikes brown the ESP32 out. Treat ~3.7 V as
-  the usable floor; a 1S buck-boost is the proper fix. See
+  the usable floor; a cheap MT3608/SX1308 boost to 5 V plus a Schottky diode is
+  the budget fix (₹50–80), with a 1S buck-boost as the better option. See
   [docs/hardware-wiring.md](docs/hardware-wiring.md) and the full schematic
   [docs/orbit-schematic.svg](docs/orbit-schematic.svg).
 
