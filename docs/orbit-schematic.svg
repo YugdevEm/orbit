@@ -270,6 +270,6 @@
   <text x="660" y="1012" class="body">• Result: reset loop — backlight only, or the splash freezes on the first letter (“O”). USB may not enumerate.</text>
   <text x="660" y="1038" class="body">• Practical floor is ~3.7 V cell, although the 1S curve still calls 3.7 V ≈ 50%. Measure under load at B+, 5V and 3V3.</text>
   <text x="660" y="1064" class="body">• A bad BAT60 or clone can drop far more than 0.3 V, shortening the usable range further.</text>
-  <text x="660" y="1090" class="body">• Fixes: protected cell + treat 3.7 V as empty; add 100–470 µF near 3V3; or a 1S buck-boost (TPS63020)</text>
-  <text x="660" y="1116" class="body">  to hold 3.3 V down to ~3.0 V. Do not run the cell below ~3.5 V; the board has no over-discharge cutoff.</text>
+  <text x="660" y="1090" class="body">• Cheap fix: MT3608/SX1308 boost to ~5.2 V → SS34 → 5V pin (₹50–80); the onboard LDO then holds 3.3 V.</text>
+  <text x="660" y="1116" class="body">• Best: 1S buck-boost to 3.3 V (TPS63020/SY7088). Keep the cell above ~3.5 V; the board has no cutoff.</text>
 </svg>
