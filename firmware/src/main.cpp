@@ -34,11 +34,70 @@
 #define ORBIT_BUTTON_PIN 5
 #endif
 
+#ifndef ORBIT_CPU_MHZ
+#define ORBIT_CPU_MHZ 80
+#endif
+
+#ifndef ORBIT_BLE_TX_POWER_DBM
+#define ORBIT_BLE_TX_POWER_DBM -12
+#endif
+
+#ifndef ORBIT_BLE_ADV_MIN_MS
+#define ORBIT_BLE_ADV_MIN_MS 500
+#endif
+
+#ifndef ORBIT_BLE_ADV_MAX_MS
+#define ORBIT_BLE_ADV_MAX_MS 1000
+#endif
+
+#ifndef ORBIT_BLE_CONN_MIN_MS
+#define ORBIT_BLE_CONN_MIN_MS 100
+#endif
+
+#ifndef ORBIT_BLE_CONN_MAX_MS
+#define ORBIT_BLE_CONN_MAX_MS 200
+#endif
+
+#ifndef ORBIT_BLE_CONN_LATENCY
+#define ORBIT_BLE_CONN_LATENCY 1
+#endif
+
+#ifndef ORBIT_BLE_CONN_TIMEOUT_MS
+#define ORBIT_BLE_CONN_TIMEOUT_MS 8000
+#endif
+
+#ifndef ORBIT_LOW_BATTERY_MV
+#define ORBIT_LOW_BATTERY_MV 3700
+#endif
+
 namespace {
 
-constexpr char FIRMWARE_VERSION[] = "0.1.9";
+constexpr char FIRMWARE_VERSION[] = "0.2.0";
 constexpr uint8_t FW_MAJOR = 0;
-constexpr uint8_t FW_MINOR = 9;
+constexpr uint8_t FW_MINOR = 2;
+
+// BLE connection parameters are expressed in 1.25 ms units (interval) and
+// 10 ms units (supervision timeout); the macros are in milliseconds.
+constexpr uint16_t CONN_MIN_UNITS =
+    static_cast<uint16_t>((ORBIT_BLE_CONN_MIN_MS * 4) / 5);
+constexpr uint16_t CONN_MAX_UNITS =
+    static_cast<uint16_t>((ORBIT_BLE_CONN_MAX_MS * 4) / 5);
+constexpr uint16_t CONN_TIMEOUT_UNITS =
+    static_cast<uint16_t>(ORBIT_BLE_CONN_TIMEOUT_MS / 10);
+constexpr BLEConnParams LOW_POWER_CONN_PARAMS{
+    CONN_MIN_UNITS,
+    CONN_MAX_UNITS,
+    static_cast<uint16_t>(ORBIT_BLE_CONN_LATENCY),
+    CONN_TIMEOUT_UNITS,
+};
+
+// Wait until the phone has finished service discovery and its own connection
+// priority request, then ask for the low-power parameters above.
+constexpr uint32_t CONN_PARAM_REQUEST_DELAY_MS = 2000;
+constexpr uint32_t CONN_PARAM_RETRY_MS = 2000;
+
+// The stock BAT60B + ME6217C33 path browns out around this voltage.
+constexpr uint16_t LOW_BATTERY_MV = ORBIT_LOW_BATTERY_MV;
 
 // Matches the renderer's 8 s threshold; heartbeats arrive every 5 s.
 constexpr uint32_t STALE_AFTER_MS = 8000;
@@ -69,6 +128,9 @@ volatile uint32_t lastFrameMs = 0;
 volatile uint32_t frameCount = 0;
 volatile uint32_t lastStaleLogMs = 0;
 volatile uint32_t connectedSinceMs = 0;
+volatile uint16_t connectedHandle = 0;
+bool connParamsRequested = false;
+uint32_t connParamsAttemptMs = 0;
 
 // Icon preview mode: real frames keep streaming to the log, but the panel is
 // held on a fixed glyph so every maneuver can be checked without Maps.
@@ -154,6 +216,22 @@ bool buttonRawPressed() { return digitalRead(ORBIT_BUTTON_PIN) == LOW; }
     rtc_gpio_pulldown_dis(pin);
     esp_sleep_enable_ext0_wakeup(pin, 0);
     esp_deep_sleep_start();
+}
+
+bool batteryShutdownNeeded() {
+    return orbit::battery::valid() && !orbit::battery::charging() &&
+           orbit::battery::millivolts() <= LOW_BATTERY_MV;
+}
+
+[[noreturn]] void shutdownLowBattery() {
+    Serial.printf("[pwr] low battery (%u mV); shutting down\n",
+                  static_cast<unsigned>(orbit::battery::millivolts()));
+    orbit::display::showLowBattery();
+    Serial.flush();
+    // Give the rider a moment to see the message before the panel clears.
+    const uint32_t start = millis();
+    while (millis() - start < 2000) delay(10);
+    enterDeepSleep();
 }
 
 void sendDropCallCommand() {
@@ -407,6 +485,9 @@ void onTimeWrite(BLECharacteristic characteristic, const BLEConnInfo& connection
 }  // namespace
 
 void setup() {
+    // 80 MHz is the lowest clock that keeps BLE and native USB working and is
+    // the single biggest firmware-only average-current saving.
+    setCpuFrequencyMhz(ORBIT_CPU_MHZ);
     pinMode(ORBIT_LED_PIN, OUTPUT);
     led(false);
     pinMode(ORBIT_BUTTON_PIN, INPUT_PULLUP);
@@ -440,7 +521,8 @@ void setup() {
     }
 
     Serial.println();
-    Serial.printf("Orbit display firmware %s\n", FIRMWARE_VERSION);
+    Serial.printf("Orbit display firmware %s (CPU %u MHz)\n", FIRMWARE_VERSION,
+                  static_cast<unsigned>(getCpuFrequencyMhz()));
     if (!wokeByButton) {
         buttonLastRaw = buttonRawPressed();
         buttonRawChangeMs = millis();
@@ -450,11 +532,23 @@ void setup() {
     blinkBlocking(3, 120, 120);
 
     orbit::battery::begin();
-    orbit::battery::update(millis());
+    // Finish one 17-sample (~0.45 s) battery window before touching the panel
+    // or starting the BLE radio, so a nearly empty cell shuts down cleanly
+    // instead of browning out during BLE init.
+    const uint32_t batteryProbeStart = millis();
+    while (millis() - batteryProbeStart < 800) {
+        orbit::battery::update(millis());
+        if (orbit::battery::valid()) break;
+        delay(10);
+    }
+    const bool lowAtBoot = batteryShutdownNeeded();
 
-    const bool lcdOk = orbit::display::begin(FIRMWARE_VERSION);
+    const bool lcdOk = orbit::display::begin(FIRMWARE_VERSION, !lowAtBoot);
     Serial.printf("[lcd] GC9A01 %s (SCLK 12, MOSI 11, CS 10, DC 9, RST 8)\n",
                   lcdOk ? "ready" : "init FAILED");
+    if (lowAtBoot) {
+        shutdownLowBattery();
+    }
 
     uint8_t mac[6] = {0};
     esp_read_mac(mac, ESP_MAC_BT);
@@ -468,6 +562,9 @@ void setup() {
             blinkBlocking(1, 500, 500);
         }
     }
+    BLE.setPower(ORBIT_BLE_TX_POWER_DBM);
+    Serial.printf("[ble] tx power %d dBm\n",
+                  static_cast<int>(BLE.getPower()));
 
     server = BLE.createServer();
     if (!server) {
@@ -481,6 +578,9 @@ void setup() {
         (void)s;
         centralConnected = true;
         connectedSinceMs = millis();
+        connectedHandle = connection.getHandle();
+        connParamsRequested = false;
+        connParamsAttemptMs = 0;
         Serial.printf("[ble] central connected: %s (MTU %u, bonded=%d, encrypted=%d)\n",
                       connection.getAddress().toString().c_str(),
                       static_cast<unsigned>(connection.getMTU()),
@@ -493,6 +593,8 @@ void setup() {
     server.onDisconnect([](BLEServer s, const BLEConnInfo& connection, uint8_t reason) {
         const uint32_t linkMs = millis() - connectedSinceMs;
         centralConnected = false;
+        connectedHandle = 0;
+        connParamsRequested = false;
         lastFrameMs = 0;
         Serial.printf("[ble] central disconnected: %s (0x%02X) after %lu ms\n",
                       disconnectReasonName(reason),
@@ -516,6 +618,16 @@ void setup() {
         Serial.printf("[ble] MTU now %u for %s\n",
                       static_cast<unsigned>(mtu),
                       connection.getAddress().toString().c_str());
+    });
+
+    server.onConnParamsUpdate([](BLEServer s, const BLEConnInfo& connection) {
+        (void)s;
+        const unsigned intervalUnits = connection.getInterval();
+        const unsigned intervalMs = (intervalUnits * 5u) / 4u;
+        Serial.printf("[ble] conn params: interval=%u (~%u ms), latency=%u, timeout=%u ms\n",
+                      intervalUnits, intervalMs,
+                      static_cast<unsigned>(connection.getLatency()),
+                      static_cast<unsigned>(connection.getSupervisionTimeout()) * 10u);
     });
 
     BLESecurity security = BLE.getSecurity();
@@ -610,6 +722,12 @@ void setup() {
     BLEAdvertising advertising = BLE.getAdvertising();
     advertising.addServiceUUID(SERVICE_UUID);
     advertising.setScanResponse(true);
+    advertising.setInterval(ORBIT_BLE_ADV_MIN_MS, ORBIT_BLE_ADV_MAX_MS);
+    advertising.setMinPreferred(CONN_MIN_UNITS);
+    advertising.setMaxPreferred(CONN_MAX_UNITS);
+    Serial.printf("[ble] advertising interval %u-%u ms\n",
+                  static_cast<unsigned>(ORBIT_BLE_ADV_MIN_MS),
+                  static_cast<unsigned>(ORBIT_BLE_ADV_MAX_MS));
     BTStatus advertisingStatus = advertising.start();
     if (!advertisingStatus) {
         Serial.printf("[ble] advertising failed: %s\n", advertisingStatus.toString());
@@ -634,6 +752,30 @@ void loop() {
     serviceLed(now);
     updateButton(now);
     orbit::battery::update(now);
+    if (batteryShutdownNeeded()) {
+        shutdownLowBattery();
+    }
+
+    // Ask the phone for the low-power connection parameters once the link has
+    // settled (after service discovery / its own priority request).
+    if (centralConnected && connectedHandle != 0) {
+        if (!connParamsRequested &&
+            now - connectedSinceMs >= CONN_PARAM_REQUEST_DELAY_MS &&
+            (connParamsAttemptMs == 0 ||
+             now - connParamsAttemptMs >= CONN_PARAM_RETRY_MS)) {
+            connParamsAttemptMs = now;
+            BTStatus status = server.updateConnParams(connectedHandle,
+                                                       LOW_POWER_CONN_PARAMS);
+            Serial.printf("[ble] request low-power conn params (%u-%u ms): %s\n",
+                          static_cast<unsigned>(ORBIT_BLE_CONN_MIN_MS),
+                          static_cast<unsigned>(ORBIT_BLE_CONN_MAX_MS),
+                          status.toString());
+            if (status) connParamsRequested = true;
+        }
+    } else {
+        connParamsRequested = false;
+    }
+
     orbit::display::render(now);
 
     // Signed on purpose: a NAV write can land on the BLE task after `now` was

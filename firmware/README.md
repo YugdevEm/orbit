@@ -1,6 +1,6 @@
 # Orbit firmware
 
-ESP32-S3 SuperMini firmware for the handlebar display. Firmware `0.1.9` covers
+ESP32-S3 SuperMini firmware for the handlebar display. Firmware `0.2.0` covers
 **step 3** (blink, BLE advertising, connect with nRF Connect), **step 4**
 (GC9A01 render of the maneuver), **step 5** (NAV write characteristic + STATUS
 notify), app-state screens (`APP` recording/journey flags), calls (CALL overlay
@@ -9,8 +9,11 @@ scaled amber maneuver glyphs, the always-on battery badge, the ORBIT boot
 animation, typed status screens, glyph morphing, the double-press 12-hour local
 clock synced by `TIME`, battery percent in `STATUS` (with the 10 kΩ/10 kΩ
 battery divider wired), and the full-screen charging animation with flowing
-ring sparkles (when the USB sense divider is wired). The serial log still
-mirrors every frame, so a panel problem is never a blind spot.
+ring sparkles (when the USB sense divider is wired). `0.2.0` adds battery-life
+tuning (80 MHz CPU, 20 MHz panel SPI, -12 dBm BLE TX, slow advertising,
+requested 100–200 ms connection interval), a clean low-battery shutdown at
+~3.70 V, and a gauge mapped to the usable 3.7–4.2 V cell range. The serial log
+still mirrors every frame, so a panel problem is never a blind spot.
 
 The wire contract lives in [`../docs/ble-protocol.md`](../docs/ble-protocol.md)
 and is mirrored in [`include/orbit_protocol.h`](include/orbit_protocol.h) and
@@ -75,6 +78,20 @@ tables and low-battery notes in
   unknown); the STATUS flags set bit2 while charging (USB present on the 5V
   sense divider and the battery reading is valid) and bit3 when a valid reading
   is <= 15%.
+- **Low-battery shutdown:** at boot and in the main loop, a valid battery
+  reading at or below `ORBIT_LOW_BATTERY_MV` (3700 mV) while not charging shows
+  `LOW BATTERY / CHARGE ME` for 2 s, clears the panel and enters deep sleep
+  (long-press the button to wake). This is the voltage where the stock
+  BAT60B + LDO path browns out, so the device shuts down cleanly instead of
+  reset-looping on the boot splash. The boot check finishes one ADC window
+  before initialising the panel/BLE; a low cell skips the splash entirely.
+- **Power tuning:** CPU 80 MHz, panel SPI 20 MHz, BLE TX -12 dBm, advertising
+  500–1000 ms while idle, and a requested 100–200 ms connection interval with
+  latency 1 and 8 s supervision timeout. The connection interval is a
+  peripheral hint and the phone decides the final value; watch the
+  `[ble] conn params:` log. The Android app's
+  `requestConnectionPriority(CONNECTION_PRIORITY_HIGH)` can hold the link at
+  ~11 ms, so change it to `BALANCED`/`LOW_POWER` if the log shows ~11 ms.
 - Exposes an 8-byte CMD indicate characteristic for the button's drop-call
   command.
 - Handles the physical button: short press during a call sends `CMD drop`
@@ -176,8 +193,8 @@ the phone and reconnect.
    [nav] #1 type=1 maneuver=0x03(right) flags=0x01 dist=650 eta=14 seq=1
    ```
 
-5. Subscribe to `STATUS` (`...0002`). It notifies `01 00 09 01 FF 01 00 00`
-   (protocol 1, firmware 0.1.9, ready, battery unknown, last seq 1). With a
+5. Subscribe to `STATUS` (`...0002`). It notifies `01 00 02 01 FF 01 00 00`
+   (protocol 1, firmware 0.2.0, ready, battery unknown, last seq 1). With a
    valid battery divider reading, byte 4 is `00`..`64` (0–100%) instead of
    `FF`, byte 3 sets `0x08` when the reading is <= 15%, and sets `0x04` while
    the USB sense divider reports charging.
@@ -236,10 +253,12 @@ traffic and both defaults flip.
 ## Serial log
 
 ```
-Orbit display firmware 0.1.9
+Orbit display firmware 0.2.0 (CPU 80 MHz)
 [bat] ADC GPIO2, divider 2.00:1 (max 6.60 V at battery)
 [bat] charge sense GPIO4, threshold 2550 mV
 [lcd] GC9A01 ready (SCLK 12, MOSI 11, CS 10, DC 9, RST 8)
+[ble] tx power -12 dBm
+[ble] advertising interval 500-1000 ms
 [ble] advertising as Orbit-A1B2
 [ble] service 4f524249-5400-4f52-4249-540000000000
 [ble] use nRF Connect or the Orbit app, not Android Settings
@@ -307,10 +326,12 @@ Add one externally:
   samples and could make the percentage glide downward like a countdown.
 - The divider draws about 0.21 mA at 4.2 V (negligible against a 500 mAh cell)
   and scales 4.2 V to 2.1 V, inside the ESP32-S3 ADC range with `ADC_11db`.
-- Percentage follows a typical 1S Li-ion voltage curve (4.2 V = 100%, 3.0 V =
-  0%), not the 500 mAh capacity directly. The capacity sets runtime, not
-  state-of-charge percentage. Percentage is only as accurate as the cell curve
-  and divider; treat it as an estimate.
+- Percentage follows the **usable** 1S discharge curve for this board
+  (4.2 V = 100%, 3.7 V = 0%), not a generic 3.0 V floor: the BAT60B + LDO path
+  stops working around 3.7 V, so the old generic curve reported ~50% at the
+  point where the device died. The capacity sets runtime, not state-of-charge
+  percentage. Percentage is only as accurate as the cell curve and divider;
+  treat it as an estimate.
 - For the KP 682030 3.7 V 500 mAh Li-Po cell, 1C is 500 mA and 0.5C is 250 mA
   (roughly 1 h and 2 h to charge from empty, ignoring CV taper). Keep the
   charger at or below 1C.
@@ -397,8 +418,16 @@ boost, so the `5V` rail is Vcell − BAT60B drop and the ME6217C33 LDO is in
 dropout. Display/BLE current spikes sag 3V3 into a reset loop. Measure the cell
 at `BATTERY+`, the `5V` pin and the `3V3` pin while it fails; if `3V3` drops
 below ~3.1–3.2 V, charge the cell (treat ~3.7 V as the floor) or add bulk
-capacitance. The budget fix is an MT3608/SX1308 boost set to ~5.2 V through a
-Schottky into the 5V pin (₹50–80); a 1S buck-boost is better if budget allows.
+capacitance. Firmware `0.2.0` lowers the peak loads and shuts down cleanly at
+≤ 3.70 V with `LOW BATTERY / CHARGE ME` instead of reset-looping; if it still
+freezes on `O`, the cell sagged below the threshold before the first ADC
+window finished (or the battery divider is unwired/reading invalid, so
+shutdown cannot trigger). Note that the shutdown check only skips while the
+GPIO 4 USB-sense divider reports charging; with GPIO 4 unwired, plugging USB
+into a low cell will still shut down after 2 s and rely on the onboard
+charger, or use the external TP4056 with the board switched off. The budget
+fix is an MT3608/SX1308 boost set to ~5.2 V through a Schottky into the 5V pin
+(₹50–80); a 1S buck-boost is better if budget allows.
 Details and fixes: `../docs/hardware-wiring.md`.
 
 ### "Backlight is on but the screen is blank"

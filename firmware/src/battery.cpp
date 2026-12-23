@@ -46,18 +46,23 @@ constexpr uint32_t SAMPLE_GAP_MS = 25;
 constexpr int8_t CHARGE_PIN = ORBIT_CHARGE_SENSE_PIN;
 constexpr uint16_t CHARGE_PRESENT_MV = ORBIT_CHARGE_SENSE_MV;
 constexpr uint16_t CHARGE_ABSENT_MV = ORBIT_CHARGE_SENSE_MV - 50;
-constexpr uint32_t CHARGE_POLL_MS = 200;
+// The USB-sense divider is only used for the charging UI/STATUS bit; 1 s polls
+// are plenty and save ADC/calibration work compared with the old 200 ms rate.
+constexpr uint32_t CHARGE_POLL_MS = 1000;
 
 struct Point {
     uint16_t mv;
     uint8_t pct;
 };
 
-// Typical 1S Li-ion discharge curve. 4.2 V = full, 3.0 V = empty.
+// Usable 1S discharge curve for this board. The BAT60B + ME6217C33 path starts
+// dropping out around 3.7 V, so 4.2 V = 100% and 3.7 V = 0% (the firmware also
+// shuts down at ~3.7 V). A generic 3.0 V floor made the gauge report 50% at
+// the voltage where the device actually died.
 constexpr Point CURVE[] = {
-    {4200, 100}, {4100, 90}, {4000, 80}, {3900, 70}, {3800, 60},
-    {3700, 50},  {3600, 40}, {3500, 30}, {3400, 20}, {3300, 10},
-    {3200, 5},   {3000, 0},
+    {4200, 100}, {4150, 90}, {4100, 80}, {4050, 68}, {4000, 56},
+    {3950, 44},  {3900, 33}, {3850, 23}, {3800, 14}, {3750, 7},
+    {3700, 0},
 };
 
 bool sampled = false;
