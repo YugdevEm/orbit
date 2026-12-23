@@ -28,6 +28,12 @@ constexpr int8_t PIN_CS = 10;
 constexpr int8_t PIN_DC = 9;
 constexpr int8_t PIN_RST = 8;
 
+#ifndef ORBIT_DISPLAY_SPI_HZ
+// 20 MHz halves the panel's peak SPI current versus 40 MHz while still
+// refreshing a full frame in well under 100 ms. Override in platformio.ini.
+#define ORBIT_DISPLAY_SPI_HZ 20000000
+#endif
+
 constexpr uint16_t COLOR_BG = 0x0000;
 constexpr uint16_t COLOR_INK = 0xFD20;  // Orbit amber
 constexpr uint16_t COLOR_GLYPH = COLOR_INK;  // maneuver arrow (amber)
@@ -90,6 +96,11 @@ bool clockSynced = false;
 uint32_t clockEpochAtSync = 0;
 uint32_t clockSyncMs = 0;
 int16_t clockTzOffsetMinutes = 0;
+// Last clock text painted on the glass, so the once-per-second update only
+// repaints digits that actually changed instead of blanking the time band.
+char clockDrawnTime[9] = {0};
+char clockDrawnMeridiem[3] = {0};
+bool clockTextValid = false;
 
 // Call overlay request, written by the BLE host task and copied under a lock.
 portMUX_TYPE callMux = portMUX_INITIALIZER_UNLOCKED;
@@ -229,10 +240,54 @@ void drawChargeSparkles(uint8_t percent, uint32_t now) {
 // the ring clear because its top corners sit close to the ring band.
 void drawBatteryBadge();
 
-void drawRing(uint32_t now) {
-    for (int r = RING_R; r >= RING_R - 4; --r) {
-        gfx->drawCircle(CENTER_X, 120, r, COLOR_BG);
+// Erase the whole ring band. Drawing five 1-px outline circles left raster
+// holes between the outlines, so old arc pixels survived when the battery
+// percentage dropped and looked like stray colour past the new fill end.
+// Clearing row-by-row between an inner and outer radius guarantees every
+// pixel written by the arc/sparkle brushes is erased.
+void clearRingBand() {
+    constexpr int16_t CY = 120;
+    constexpr int16_t R_IN = RING_R - 5;  // inner edge, clears the badge corners too
+    constexpr int16_t R_OUT = RING_R + 2;
+    constexpr float in2 = static_cast<float>(R_IN) * R_IN;
+    constexpr float out2 = static_cast<float>(R_OUT) * R_OUT;
+    for (int16_t dy = -R_OUT; dy <= R_OUT; ++dy) {
+        const int16_t y = CY + dy;
+        if (y < 0 || y >= 240) continue;
+        const float dy2 = static_cast<float>(dy) * dy;
+        if (dy2 > out2) continue;
+        const int16_t xo = static_cast<int16_t>(floorf(sqrtf(out2 - dy2)));
+        if (xo <= 0) continue;
+        int16_t segments[2][2];
+        uint8_t segCount = 0;
+        if (dy2 < in2) {
+            const int16_t xi =
+                static_cast<int16_t>(ceilf(sqrtf(in2 - dy2)));
+            if (xi > xo) continue;
+            segments[segCount][0] = static_cast<int16_t>(CENTER_X - xo);
+            segments[segCount][1] = static_cast<int16_t>(CENTER_X - xi);
+            ++segCount;
+            segments[segCount][0] = static_cast<int16_t>(CENTER_X + xi);
+            segments[segCount][1] = static_cast<int16_t>(CENTER_X + xo);
+            ++segCount;
+        } else {
+            segments[segCount][0] = static_cast<int16_t>(CENTER_X - xo);
+            segments[segCount][1] = static_cast<int16_t>(CENTER_X + xo);
+            ++segCount;
+        }
+        for (uint8_t s = 0; s < segCount; ++s) {
+            int16_t x0 = segments[s][0];
+            int16_t x1 = segments[s][1];
+            if (x1 < 0 || x0 >= 240) continue;
+            if (x0 < 0) x0 = 0;
+            if (x1 > 239) x1 = 239;
+            gfx->fillRect(x0, y, x1 - x0 + 1, 1, COLOR_BG);
+        }
     }
+}
+
+void drawRing(uint32_t now) {
+    clearRingBand();
     if (batteryValid && batteryPercent != 0) {
         const uint8_t percent = batteryPercent > 100 ? 100 : batteryPercent;
         const uint16_t color = batteryRingColor(percent);
@@ -448,21 +503,58 @@ void drawClockTime(uint32_t secondOfDay) {
                  static_cast<unsigned>(h12), static_cast<unsigned>(m),
                  static_cast<unsigned>(s));
     }
-    // The time and meridiem are fixed-width, so repainting only their band is
-    // enough and avoids the full-screen flash of a fillScreen().
-    gfx->fillRect(20, 92, 200, 54, COLOR_BG);
-    drawCenteredText(buf, 96, 4, COLOR_TEXT);
-    if (clockSynced) drawCenteredText(meridiem, 130, 2, COLOR_DIM);
+    constexpr int16_t TIME_Y = 96;
+    constexpr uint8_t TIME_SIZE = 4;
+    constexpr int16_t TIME_CHAR_W = 6 * TIME_SIZE;
+    constexpr int16_t TIME_CHAR_H = 8 * TIME_SIZE;
+    const int16_t timeX = static_cast<int16_t>(
+        (240 - static_cast<int16_t>(strlen(buf)) * TIME_CHAR_W) / 2);
+
+    if (!clockTextValid) {
+        // First paint of the clock screen: clear the whole fixed-width band.
+        gfx->fillRect(20, 92, 200, 54, COLOR_BG);
+        drawCenteredText(buf, TIME_Y, TIME_SIZE, COLOR_TEXT);
+        if (clockSynced) drawCenteredText(meridiem, 130, 2, COLOR_DIM);
+    } else {
+        // Per-second update: repaint only the digits that changed. Clearing
+        // the entire time band each second produced a visible blink (the band
+        // went black before the text was redrawn).
+        for (size_t i = 0; buf[i] != '\0'; ++i) {
+            if (buf[i] == clockDrawnTime[i]) continue;
+            const int16_t x = timeX + static_cast<int16_t>(i) * TIME_CHAR_W;
+            gfx->fillRect(x, TIME_Y, TIME_CHAR_W, TIME_CHAR_H, COLOR_BG);
+            gfx->setTextSize(TIME_SIZE);
+            gfx->setTextColor(COLOR_TEXT, COLOR_BG);
+            gfx->setCursor(x, TIME_Y);
+            gfx->write(static_cast<uint8_t>(buf[i]));
+        }
+        if (clockSynced &&
+            strncmp(meridiem, clockDrawnMeridiem, 2) != 0) {
+            constexpr int16_t MER_SIZE = 2;
+            constexpr int16_t MER_W = 6 * MER_SIZE;
+            constexpr int16_t MER_H = 8 * MER_SIZE;
+            gfx->fillRect((240 - 2 * MER_W) / 2, 130, 2 * MER_W, MER_H,
+                          COLOR_BG);
+            drawCenteredText(meridiem, 130, MER_SIZE, COLOR_DIM);
+        }
+    }
+    strncpy(clockDrawnTime, buf, sizeof(clockDrawnTime) - 1);
+    clockDrawnTime[sizeof(clockDrawnTime) - 1] = '\0';
+    memcpy(clockDrawnMeridiem, meridiem, sizeof(clockDrawnMeridiem));
+    clockTextValid = true;
 }
 
 void drawClock(uint32_t secondOfDay, uint32_t now) {
+    clockTextValid = false;
     gfx->fillScreen(COLOR_BG);
     drawRing(now);
     drawBatteryBadge();
     drawCenteredText("LOCAL TIME", 62, 2, COLOR_DIM);
     drawClockTime(secondOfDay);
+    // Leave clear breathing room below the AM/PM line so the hint does not
+    // crowd it; still well inside the round bezel.
     drawCenteredText(clockSynced ? "DOUBLE PRESS: MAPS" : "NO TIME SYNC",
-                     148, 1, COLOR_DIM);
+                     162, 1, COLOR_DIM);
 }
 
 void stroke(Pt a, Pt b, int16_t width, uint16_t color = COLOR_GLYPH) {
@@ -1299,13 +1391,13 @@ const char* screenName(Screen screen) {
 
 }  // namespace
 
-bool begin(const char* version) {
+bool begin(const char* version, bool showSplash) {
     bus = new Arduino_ESP32SPI(PIN_DC, PIN_CS, PIN_SCLK, PIN_MOSI, GFX_NOT_DEFINED);
     if (bus == nullptr) return false;
     gfx = new Arduino_GC9A01(bus, PIN_RST, 0 /*rotation*/, true /*IPS*/);
     if (gfx == nullptr) return false;
 
-    if (!gfx->begin(40000000)) {
+    if (!gfx->begin(ORBIT_DISPLAY_SPI_HZ)) {
         ready = false;
         return false;
     }
@@ -1321,8 +1413,12 @@ bool begin(const char* version) {
     splashStartMs = millis();
     splashNextMs = splashStartMs + SPLASH_FRAME_MS;
     drawnLink = false;
-    drawnScreen = Screen::SPLASH;
-    drawSplash(0, true, splashStartMs);
+    drawnScreen = showSplash ? Screen::SPLASH : Screen::NONE;
+    // Skipping the splash lets setup() go straight to the low-battery screen
+    // and sleep without first painting an "O" that a brownout would freeze.
+    if (showSplash) {
+        drawSplash(0, true, splashStartMs);
+    }
     return true;
 }
 
@@ -1376,6 +1472,17 @@ void requestCall(uint8_t type, const char* label) {
 }
 
 void setLink(bool up) { linkUp = up; }
+
+void showLowBattery() {
+    if (!ready || gfx == nullptr) return;
+    gfx->fillScreen(COLOR_BG);
+    batteryValid = orbit::battery::valid();
+    batteryPercent = orbit::battery::percent();
+    batteryCharging = false;
+    drawBatteryBadge();
+    drawCenteredText("LOW BATTERY", 96, 3, COLOR_BAD);
+    drawCenteredText("CHARGE ME", 132, 2, COLOR_DIM);
+}
 
 void powerOff() {
     if (ready && gfx != nullptr) {

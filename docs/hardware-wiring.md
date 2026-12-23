@@ -136,8 +136,10 @@ Confirm with a multimeter, not just the ADC:
 
 Practical workaround and fixes:
 
-- Treat ~3.7 V as the usable floor for now (the 1S curve calls 3.7 V ≈ 50%,
-  but the board will not run reliably there); charge before riding below that.
+- Treat ~3.7 V as the usable floor for now (the old generic 1S curve called
+  3.7 V ≈ 50%, but the board will not run reliably there; firmware 0.2.0 maps
+  3.7 V = 0% and shuts down cleanly at ≤ 3.70 V); charge before riding below
+  that.
 - Add 100–470 µF of bulk capacitance near `3V3`/GND to ride out current spikes.
 - Use a protected cell; never let the board run the cell below ~3.5 V.
 
@@ -195,22 +197,24 @@ still the best electrical solution if you can find one in budget; verify the
 board's BAT60B drop and LDO on the actual clone — some clones have a much
 larger drop or a weak LDO.
 
-### Runtime expectations (500 mAh cell, ~1 h 45 min now)
+### Runtime expectations (500 mAh cell, ~1 h now)
 
-The stock path stops at ~3.7 V, so only about half of the cell capacity is
-used. A boost to 5 V recovers the other half, but the extra conversion spends
-most of it again:
+Measured screen-on on the stock path is **~1 h**, which implies an average
+load of roughly **225 mA** at 3.3 V (250 mAh usable × 90% / 1 h) — much higher
+than the earlier 130 mA estimate. The stock path stops at ~3.7 V, so only about
+half of the cell capacity is used. A boost to 5 V recovers the other half, but
+the extra conversion spends most of it again:
 
 | Supply | Usable cell | End-to-end efficiency | Estimated screen-on |
 |---|---|---|---|
-| Stock (BAT60 + LDO), cutoff ~3.7 V | ~250 mAh | ~90% | **1 h 45 min** (measured) |
-| Boost to 5 V + onboard LDO (MT3608 or IP5306) | ~450 mAh | ~55–60% | ~1 h 50 – 1 h 56 |
-| Buck-boost direct to 3.3 V (SY7088 / TPS63020) | ~450 mAh | ~85–88% | ~2 h 40 – 2 h 50 |
-| 1000 mAh cell + stock path | ~500 mAh | ~90% | ~3 h 30 |
+| Stock (BAT60 + LDO), cutoff ~3.7 V | ~250 mAh | ~90% | **1 h** (measured) |
+| Boost to 5 V + onboard LDO (MT3608 or IP5306) | ~450 mAh | ~55–60% | ~1 h 10 min |
+| Buck-boost direct to 3.3 V (SY7088 / TPS63020) | ~450 mAh | ~85–88% | ~1 h 40 – 1 h 45 |
+| 1000 mAh cell + stock path | ~500 mAh | ~90% | ~2 h |
 
-So the IP5306 / MT3608 route buys only **~5–15 minutes**: the extra 3.7→3.0 V
-cell range is mostly lost in the boost plus LDO. A direct 3.3 V buck-boost is
-the only supply change that meaningfully extends runtime.
+So the IP5306 / MT3608 route buys only **~10 minutes**: the extra 3.7→3.0 V
+cell range is mostly lost in the boost plus LDO. A direct 3.3 V buck-boost or a
+larger cell is needed for a real gain.
 
 IP5306-specific caveats for this load:
 
@@ -225,9 +229,18 @@ IP5306-specific caveats for this load:
 Cheaper ways to add screen-on time without changing the converter:
 
 - **PWM the backlight** (`BLK` on a free GPIO instead of 3V3). The backlight is
-  a large share of the load; halving it adds roughly 15–30 min for ₹0.
-- **Lower the CPU clock / increase the BLE connection interval / slow the
-  display refresh** — small but free gains.
+  the largest single load on a 225 mA budget; dimming it to ~50% is the biggest
+  firmware-accessible saving (~25–30 min for ₹0, plus more at lower duty).
+  Wiring `BLK` to a free GPIO (1, 3, 6 or 7) is required; firmware support can
+  be added once that mod is done.
+- **Firmware 0.2.0 power tuning (free):** 80 MHz CPU, 20 MHz panel SPI,
+  -12 dBm BLE TX, 500–1000 ms advertising, requested 100–200 ms connection
+  interval, graceful shutdown at 3.70 V and a gauge mapped to 3.7–4.2 V. This
+  lowers average/peak current (rough ballpark 10–20%, more while idle/disconnected)
+  but cannot halve a panel+backlight-dominated load; expect roughly 1 h 10 –
+  1 h 15 on the stock path — verify with a meter. The Android app's
+  `CONNECTION_PRIORITY_HIGH` request can still override the connection-interval
+  hint unless changed to BALANCED/LOW_POWER.
 - **Use a larger cell** (e.g. 1000–1200 mAh). This is the simplest way to
   double runtime and costs less than a good buck-boost module.
 

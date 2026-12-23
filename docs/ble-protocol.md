@@ -5,7 +5,7 @@ display (GATT **peripheral/server**). The phone scans for the service UUID,
 connects, and writes a compact navigation state. The display never receives
 images or JSON; it renders the maneuver from an enum.
 
-Status: **v1 implemented** in firmware `0.1.9` (advertise, NAV/APP/CALL/TIME
+Status: **v1 implemented** in firmware `0.2.0` (advertise, NAV/APP/CALL/TIME
 write, STATUS notify with measured battery percent and charging bit when the
 sense dividers are wired, CMD indicate, serial log, GC9A01 render,
 recording/journey screens, call overlay, double-press clock, full-screen
@@ -279,13 +279,14 @@ the GATT connection until the supervision timeout.
 
 Battery percent comes from a 10 kΩ / 10 kΩ divider on `BATTERY+` to GPIO 2
 (`ORBIT_BATTERY_ADC_PIN` / `ORBIT_BATTERY_DIVIDER` in `firmware/platformio.ini`)
-with a 100 nF cap from GPIO 2 to GND, mapped with a typical 1S Li-ion curve
-(4.2 V = 100%, 3.0 V = 0%); `0xFF` means no valid reading. Each 5 s window is
+with a 100 nF cap from GPIO 2 to GND, mapped to the usable board range
+(4.2 V = 100%, 3.7 V = 0%); `0xFF` means no valid reading. Each 5 s window is
 the trimmed mean of 17 ADC samples spaced 25 ms apart (~0.4 s): the 4 lowest
 and 4 highest are dropped, the middle 9 are averaged, and the reading is
 rejected as invalid if that middle-9 spread exceeds 120 mV. Valid voltages are
 smoothed 3:1 for display. Low-battery flag bit3 is set when the reading is <=
-15%.
+15%, and firmware `0.2.0` shuts down cleanly (after a 2 s `LOW BATTERY`
+screen) when a valid reading is <= 3.70 V and not charging.
 Charging flag bit2 is set when the 5V-pin sense divider on GPIO 4 reports USB
 power and the battery reading is valid. That sense divider is 4.7 kΩ from the
 board's `5V` pin to GPIO 4 and 7.5 kΩ to GND (internal pull-down enabled),

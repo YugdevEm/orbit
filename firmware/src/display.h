@@ -8,10 +8,12 @@
 // here, the same way the LED does, so nothing blocks the BLE host task.
 namespace orbit::display {
 
-// Initialises the panel over SPI and paints the splash. Safe to call once.
-// Returns false if the panel did not come up; the rest of the firmware keeps
-// working either way. `version` is shown on the splash, may be nullptr.
-bool begin(const char* version);
+// Initialises the panel over SPI and paints the splash (unless showSplash is
+// false, e.g. for a low-battery boot straight to the shutdown screen). Safe to
+// call once. Returns false if the panel did not come up; the rest of the
+// firmware keeps working either way. `version` is shown on the splash, may be
+// nullptr.
+bool begin(const char* version, bool showSplash = true);
 
 // Latest NAV frame. Called from the BLE write callback, so it only stores the
 // values; render() draws them.
@@ -39,6 +41,9 @@ void setPreview(bool enabled);
 // the call screen overrides navigation; ended restores the latest NAV screen.
 // Safe to call from the BLE write callback.
 void requestCall(uint8_t type, const char* label);
+
+// Full-screen "LOW BATTERY / CHARGE ME" screen shown just before shutdown.
+void showLowBattery();
 
 // Puts the panel into sleep before the MCU enters deep sleep.
 void powerOff();

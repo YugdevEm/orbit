@@ -24,7 +24,7 @@ foreground service fixed it (median delivery lag 0.13 s, zero heartbeat gaps
 
 **Steps 2-5 (BLE link + render) are implemented.** The app scans for the ESP32
 by service UUID, connects as a GATT client, classifies the maneuver on the
-phone, and writes NAV, APP, CALL and TIME frames. Firmware `0.1.9` advertises,
+phone, and writes NAV, APP, CALL and TIME frames. Firmware `0.2.0` advertises,
 logs every frame over serial, and renders the GC9A01: maneuver glyphs,
 status/app screens, call overlay, 12-hour local clock, battery badge and ring
 gauge, and the full-screen charging animation with ring sparkles. Short,
@@ -44,8 +44,10 @@ Bench hardware status:
   freezes on the ORBIT splash. The SuperMini has no boost converter; on battery
   the `5V` rail is Vcell − BAT60B drop (~0.3 V), so the ME6217C33 LDO is in
   dropout and display/BLE current spikes brown the ESP32 out. Treat ~3.7 V as
-  the usable floor; a cheap MT3608/SX1308 boost to 5 V plus a Schottky diode is
-  the budget fix (₹50–80), with a 1S buck-boost as the better option. See
+  the usable floor; firmware 0.2.0 lowers peak loads and shuts down cleanly at
+  ≤ 3.70 V (`LOW BATTERY / CHARGE ME`) instead of reset-looping, and the gauge
+  is mapped to 3.7–4.2 V. A cheap MT3608/SX1308 boost to 5 V plus a Schottky
+  diode is the budget fix (₹50–80), with a 1S buck-boost as the better option. See
   [docs/hardware-wiring.md](docs/hardware-wiring.md) and the full schematic
   [docs/orbit-schematic.svg](docs/orbit-schematic.svg).
 
