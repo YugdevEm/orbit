@@ -72,7 +72,7 @@
 
 namespace {
 
-constexpr char FIRMWARE_VERSION[] = "0.2.6";
+constexpr char FIRMWARE_VERSION[] = "0.2.7";
 constexpr uint8_t FW_MAJOR = 0;
 constexpr uint8_t FW_MINOR = 2;
 

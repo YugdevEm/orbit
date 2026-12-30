@@ -56,9 +56,10 @@ battery and firmware would report charging permanently (also disabling
 low-battery shutdown). Instead tap the charger input VBUS (IP5306 module
 Type-C VBUS or external TP4056 input 5 V) through the same 4.7 kΩ / 7.5 kΩ
 divider to GPIO 4; see [`orbit-ip5306-wiring.svg`](orbit-ip5306-wiring.svg).
-Firmware `v0.2.1` expects this wiring and sets the low-battery cutoff to
-3200 mV with a 3.2–4.2 V gauge for the boosted path. On the stock path use
-`ORBIT_LOW_BATTERY_MV=3700` and a 3.7–4.2 V gauge curve.
+Firmware `v0.2.7` expects this wiring and sets the low-battery cutoff to
+3200 mV; its loaded-voltage gauge runs from 4100 mV (100%) down to the
+configured cutoff (0%). On the stock path set `ORBIT_LOW_BATTERY_MV=3700` and
+the gauge bottom follows automatically.
 
 ### Button (GPIO 5)
 

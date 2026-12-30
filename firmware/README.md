@@ -1,6 +1,6 @@
 # Orbit firmware
 
-ESP32-S3 SuperMini firmware for the handlebar display. Firmware `0.2.6` covers
+ESP32-S3 SuperMini firmware for the handlebar display. Firmware `0.2.7` covers
 **step 3** (blink, BLE advertising, connect with nRF Connect), **step 4**
 (GC9A01 render of the maneuver), **step 5** (NAV write characteristic + STATUS
 notify), app-state screens (`APP` recording/journey flags), calls (CALL overlay
@@ -20,10 +20,13 @@ the navigation instruction above the distance (`TURN LEFT` / `IN 200M`,
 distance row on status-only screens (`ARRIVED`, `REROUTING`, `OFF ROUTE`).
 `0.2.3` accepts a 20-byte `ROAD` write (...0008) and draws a small dim
 `ONTO <ROAD>` line beneath the distance on turn-like maneuvers only; straight
-stretches and status screens stay clean. On the stock
-BAT60B + LDO path, set `-DORBIT_LOW_BATTERY_MV=3700` and use a 3.7–4.2 V gauge
-curve. The serial log
-still mirrors every frame, so a panel problem is never a blind spot.
+stretches and status screens stay clean. `0.2.7` changes the battery gauge to a
+loaded-voltage curve (4.10 V = 100% under the display/BLE load, 0% at the
+configured shutdown voltage) so a full cell no longer reads ~80% and then
+plunge to ~50% after a few minutes. On the stock BAT60B + LDO path, set
+`-DORBIT_LOW_BATTERY_MV=3700`; the gauge bottom follows that automatically.
+The serial log still mirrors every frame, so a panel problem is never a blind
+spot.
 
 The wire contract lives in [`../docs/ble-protocol.md`](../docs/ble-protocol.md)
 and is mirrored in [`include/orbit_protocol.h`](include/orbit_protocol.h) and
@@ -351,11 +354,15 @@ Add one externally:
   samples and could make the percentage glide downward like a countdown.
 - The divider draws about 0.21 mA at 4.2 V (negligible against a 500 mAh cell)
   and scales 4.2 V to 2.1 V, inside the ESP32-S3 ADC range with `ADC_11db`.
-- Percentage follows the **usable** 1S discharge curve for the configured
-  power path (4.2 V = 100%, 3.2 V = 0% for the boosted 5 V build; use
-  4.2 V = 100%, 3.7 V = 0% for the stock BAT60B + LDO path). The capacity sets
-  runtime, not state-of-charge percentage. Percentage is only as accurate as
-  the cell curve and divider; treat it as an estimate.
+- Percentage follows a **loaded-voltage** 1S discharge curve because the cell
+  is measured while the display and BLE are drawing current. The usable range
+  is `ORBIT_BATTERY_FULL_MV` (default 4.10 V, where a freshly charged cell sits
+  under load) down to `ORBIT_BATTERY_EMPTY_MV` (default
+  `ORBIT_LOW_BATTERY_MV`: 3.2 V boosted or 3.7 V stock). A rested 4.2 V cell
+  now starts at 100%; 4.08 V reads ~99%, 3.90 V reads ~85%, and 3.70 V reads
+  ~52%. The capacity sets runtime, not state-of-charge percentage. If a
+  multimeter ever shows a fixed offset, set `-DORBIT_BATTERY_CAL_MV=<mV>`;
+  otherwise treat the gauge as an estimate.
 - For the KP 682030 3.7 V 500 mAh Li-Po cell, 1C is 500 mA and 0.5C is 250 mA
   (roughly 1 h and 2 h to charge from empty, ignoring CV taper). Keep the
   charger at or below 1C.

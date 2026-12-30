@@ -10,6 +10,28 @@
 #define ORBIT_BATTERY_DIVIDER 2.0f
 #endif
 
+// Gauge endpoints. FULL_MV is the loaded voltage of a freshly charged cell
+// under the display + BLE load (a rested 4.2 V cell sags to about 4.1 V).
+// EMPTY_MV follows the low-battery cutoff so the gauge reaches 0% when the
+// configured power path shuts down (3.2 V boosted, 3.7 V stock BAT60B+LDO).
+#ifndef ORBIT_BATTERY_FULL_MV
+#define ORBIT_BATTERY_FULL_MV 4100
+#endif
+
+#ifndef ORBIT_BATTERY_EMPTY_MV
+#ifdef ORBIT_LOW_BATTERY_MV
+#define ORBIT_BATTERY_EMPTY_MV ORBIT_LOW_BATTERY_MV
+#else
+#define ORBIT_BATTERY_EMPTY_MV 3200
+#endif
+#endif
+
+// Optional ADC/divider calibration offset in millivolts, applied after the
+// divider scaling. Keep 0 unless a multimeter comparison shows a fixed error.
+#ifndef ORBIT_BATTERY_CAL_MV
+#define ORBIT_BATTERY_CAL_MV 0
+#endif
+
 // Charging/USB presence sense. Feed the charger input VBUS (power-bank
 // module Type-C VBUS or external TP4056 input 5V) through a 4.7 kΩ / 7.5 kΩ
 // divider into GPIO4 (the internal pull-down keeps an unwired pin at 0).
@@ -28,6 +50,10 @@ namespace {
 
 constexpr int8_t PIN = ORBIT_BATTERY_ADC_PIN;
 constexpr float DIVIDER = ORBIT_BATTERY_DIVIDER;
+constexpr uint16_t FULL_MV = ORBIT_BATTERY_FULL_MV;
+constexpr uint16_t EMPTY_MV = ORBIT_BATTERY_EMPTY_MV;
+constexpr int32_t CAL_MV = ORBIT_BATTERY_CAL_MV;
+static_assert(FULL_MV > EMPTY_MV, "ORBIT_BATTERY_FULL_MV must exceed EMPTY_MV");
 constexpr uint32_t SAMPLE_MS = 5000;
 constexpr uint32_t LOG_MS = 60000;
 constexpr uint16_t MIN_BATTERY_MV = 2500;
@@ -51,19 +77,21 @@ constexpr uint16_t CHARGE_ABSENT_MV = ORBIT_CHARGE_SENSE_MV - 50;
 constexpr uint32_t CHARGE_POLL_MS = 1000;
 
 struct Point {
-    uint16_t mv;
+    uint16_t permille;
     uint8_t pct;
 };
 
-// Usable 1S discharge curve for the boosted 5 V path. The IP5306/boost module
-// keeps the LDO supplied down to ~3.0 V, so the firmware shuts down at 3.2 V
-// and the gauge maps 4.2 V = 100% and 3.2 V = 0%. On the stock BAT60B + LDO
-// path the device dies around 3.7 V, so set ORBIT_LOW_BATTERY_MV=3700 and map
-// the bottom of the curve back to 3.7 V there.
+// Loaded-voltage discharge curve for a small 1S Li-Po supplying the display
+// and BLE radio. Values are permille of [EMPTY_MV, FULL_MV]. A rested-voltage
+// table made the top of the gauge far too steep: a full cell sagging to
+// 4.08 V under load read 80%, and relaxing to 3.90 V read 50% within minutes
+// even though most of the capacity was still available. The loaded curve
+// keeps 4.08 V near 100%, 3.90 V near 85%, and 3.70 V near 52% for the
+// default 4.10-3.20 V usable range.
 constexpr Point CURVE[] = {
-    {4200, 100}, {4150, 93}, {4100, 85}, {4050, 77}, {4000, 68},
-    {3950, 59},  {3900, 50}, {3850, 41}, {3800, 32}, {3700, 18},
-    {3600, 9},   {3500, 4},  {3350, 1},  {3200, 0},
+    {1000, 100}, {944, 98}, {889, 94}, {833, 90}, {778, 85}, {722, 78},
+    {667, 70},   {611, 61}, {556, 52}, {500, 42}, {444, 32}, {389, 23},
+    {333, 15},   {278, 9},  {222, 5},  {167, 2},  {111, 1},  {0, 0},
 };
 
 bool sampled = false;
@@ -89,16 +117,20 @@ bool loggedCharge = false;
 bool testChargingState = false;
 
 uint8_t percentFor(uint16_t mv) {
-    if (mv >= CURVE[0].mv) return 100;
+    if (mv >= FULL_MV) return 100;
+    if (mv <= EMPTY_MV) return 0;
+    const uint32_t permille =
+        (static_cast<uint32_t>(mv - EMPTY_MV) * 1000u) /
+        static_cast<uint32_t>(FULL_MV - EMPTY_MV);
     constexpr size_t count = sizeof(CURVE) / sizeof(CURVE[0]);
     for (size_t i = 1; i < count; ++i) {
-        if (mv >= CURVE[i].mv) {
+        if (permille >= CURVE[i].permille) {
             const Point hi = CURVE[i - 1];
             const Point lo = CURVE[i];
-            const uint32_t spanMv = hi.mv - lo.mv;
+            const uint32_t spanPm = hi.permille - lo.permille;
             const uint32_t spanPct = hi.pct - lo.pct;
             return static_cast<uint8_t>(
-                lo.pct + ((static_cast<uint32_t>(mv - lo.mv) * spanPct) / spanMv));
+                lo.pct + ((permille - lo.permille) * spanPct) / spanPm);
         }
     }
     return 0;
@@ -210,19 +242,23 @@ void update(uint32_t now) {
     const uint16_t pinMv = static_cast<uint16_t>(sum / (hi - lo));
     const uint16_t batteryMv =
         static_cast<uint16_t>(static_cast<float>(pinMv) * DIVIDER + 0.5f);
+    const int32_t calibratedMv = static_cast<int32_t>(batteryMv) + CAL_MV;
     const bool stable = spreadMv <= MAX_SAMPLE_SPREAD_MV;
-    const bool ok = stable && batteryMv >= MIN_BATTERY_MV &&
-                    batteryMv <= MAX_BATTERY_MV;
+    const bool ok = stable && calibratedMv >= MIN_BATTERY_MV &&
+                    calibratedMv <= MAX_BATTERY_MV;
 
     validState = ok;
     if (ok) {
-        // Smooth the displayed voltage so the percentage does not flicker
-        // between adjacent curve points while the phone and panel draw.
+        const uint16_t smoothedTarget =
+            static_cast<uint16_t>(calibratedMv);
+        // Smooth over ~40 s (7:1 at one window per 5 s) so load transients and
+        // surface-charge relaxation do not make the percentage jump suddenly.
         if (millivoltsState == 0) {
-            millivoltsState = batteryMv;
+            millivoltsState = smoothedTarget;
         } else {
             millivoltsState = static_cast<uint16_t>(
-                (static_cast<uint32_t>(millivoltsState) * 3 + batteryMv) / 4);
+                (static_cast<uint32_t>(millivoltsState) * 7 +
+                 smoothedTarget + 4) / 8);
         }
         percentState = percentFor(millivoltsState);
     } else {
