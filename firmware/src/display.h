@@ -20,6 +20,11 @@ bool begin(const char* version, bool showSplash = true);
 void requestNav(uint8_t maneuver, uint16_t distanceM, uint16_t etaMin, uint8_t flags);
 void requestIdle();
 
+// Destination road name shown as a small dim line below the distance on
+// turn-like maneuvers. Pass an empty string to clear it. Safe to call from
+// the BLE write callback.
+void requestRoad(const char* label);
+
 // App-level state: recording on/off and whether Maps has an ongoing journey.
 // While recording+jouney are active, prior NAV data stays on screen across
 // quiet periods; turning either off replaces it with a guidance screen.

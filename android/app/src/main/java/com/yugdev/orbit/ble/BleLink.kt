@@ -86,6 +86,7 @@ object BleLink {
     private var cmdCharacteristic: BluetoothGattCharacteristic? = null
     private var appCharacteristic: BluetoothGattCharacteristic? = null
     private var timeCharacteristic: BluetoothGattCharacteristic? = null
+    private var roadCharacteristic: BluetoothGattCharacteristic? = null
 
     private var started = false
     private var manualDisconnect = false
@@ -102,6 +103,9 @@ object BleLink {
     private var lastApp: AppUpdate? = null
 
     private var pendingTime: TimeUpdate? = null
+
+    private var pendingRoad: String? = null
+    private var lastRoad: String? = null
 
     private var pendingCall: CallUpdate? = null
     private var lastCall: CallUpdate? = null
@@ -163,6 +167,8 @@ object BleLink {
             lastApp = null
             pendingCall = null
             lastCall = null
+            pendingRoad = null
+            lastRoad = null
             cmdEnableTried = false
             CallMonitor.stop()
             devices.clear()
@@ -241,6 +247,8 @@ object BleLink {
             pendingState = null
             lastState = null
             pendingApp = null
+            pendingRoad = null
+            lastRoad = null
             devices.clear()
             scanResults = emptyList()
             setStatus(Status(State.IDLE))
@@ -268,6 +276,7 @@ object BleLink {
             lastState = state
             pendingState = state
             pendingType = OrbitProtocol.TYPE_STATE
+            queueRoad(state.roadName)
             pump()
         }
     }
@@ -320,8 +329,16 @@ object BleLink {
             lastState = null
             pendingState = NavigationState(Maneuver.NONE, navigating = false)
             pendingType = OrbitProtocol.TYPE_IDLE
+            queueRoad("")
             pump()
         }
+    }
+
+    private fun queueRoad(road: String) {
+        val next = road.trim()
+        if (next == (pendingRoad ?: lastRoad)) return
+        lastRoad = next
+        pendingRoad = next
     }
 
     private fun refreshAppState() {
@@ -459,6 +476,7 @@ object BleLink {
         cmdCharacteristic = null
         appCharacteristic = null
         timeCharacteristic = null
+        roadCharacteristic = null
         cmdEnableTried = false
         lastCmdSeq = -1
         val current = gatt
@@ -469,6 +487,7 @@ object BleLink {
         pendingCall = null
         pendingApp = null
         pendingTime = null
+        pendingRoad = null
     }
 
     private fun fail(message: String) {
@@ -570,6 +589,24 @@ object BleLink {
                 return
             }
             // Older firmware without the TIME characteristic: ignore it.
+        }
+
+        val road = pendingRoad
+        if (road != null) {
+            pendingRoad = null
+            val roadChar = roadCharacteristic
+            if (roadChar != null) {
+                writeInFlight = true
+                val bytes = OrbitProtocol.encodeRoad(road)
+                if (!writeValue(g, roadChar, bytes)) {
+                    writeInFlight = false
+                    fail("Road write rejected")
+                    return
+                }
+                armWriteTimeout()
+                return
+            }
+            // Older firmware without the ROAD characteristic: ignore it.
         }
 
         val state = pendingState ?: return
@@ -681,6 +718,7 @@ object BleLink {
         )
         refreshAppState()
         queueTimeSync()
+        lastRoad?.let { pendingRoad = it }
         handler.removeCallbacks(timeSyncRunnable)
         handler.postDelayed(timeSyncRunnable, TIME_SYNC_MS)
         if (lastCall != null && pendingCall == null) pendingCall = lastCall
@@ -806,6 +844,7 @@ object BleLink {
                 cmdCharacteristic = service.getCharacteristic(OrbitProtocol.CMD_UUID)
                 appCharacteristic = service.getCharacteristic(OrbitProtocol.APP_UUID)
                 timeCharacteristic = service.getCharacteristic(OrbitProtocol.TIME_UUID)
+                roadCharacteristic = service.getCharacteristic(OrbitProtocol.ROAD_UUID)
                 if (nav == null || statusChar == null) {
                     fail("Orbit characteristics missing")
                     return@post
@@ -830,7 +869,8 @@ object BleLink {
                 if (characteristic.uuid != OrbitProtocol.NAV_UUID &&
                     characteristic.uuid != OrbitProtocol.CALL_UUID &&
                     characteristic.uuid != OrbitProtocol.APP_UUID &&
-                    characteristic.uuid != OrbitProtocol.TIME_UUID) return@post
+                    characteristic.uuid != OrbitProtocol.TIME_UUID &&
+                    characteristic.uuid != OrbitProtocol.ROAD_UUID) return@post
                 handler.removeCallbacks(writeTimeout)
                 writeInFlight = false
                 if (status != BluetoothGatt.GATT_SUCCESS) {

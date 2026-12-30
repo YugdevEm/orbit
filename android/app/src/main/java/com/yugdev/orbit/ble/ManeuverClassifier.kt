@@ -29,6 +29,10 @@ object ManeuverClassifier {
 
     private val clock = Regex("""(\d{1,2}):(\d{2})\s*(am|pm)?""", RegexOption.IGNORE_CASE)
 
+    private val ontoRoad = Regex("""\s+onto\s+(.+)$""", RegexOption.IGNORE_CASE)
+
+    private val onRoad = Regex("""\s+on\s+(.+)$""", RegexOption.IGNORE_CASE)
+
     fun classify(
         title: String?,
         subText: String? = null,
@@ -60,8 +64,18 @@ object ManeuverClassifier {
             maneuver = maneuver,
             distanceMeters = finalDistance,
             etaMinutes = eta,
-            navigating = maneuver != Maneuver.NONE
+            navigating = maneuver != Maneuver.NONE,
+            roadName = roadFor(instruction)
         )
+    }
+
+    /** Extracts the destination road from Maps instruction phrasing. */
+    private fun roadFor(instruction: String): String {
+        val match = ontoRoad.find(instruction) ?: onRoad.find(instruction) ?: return ""
+        return match.groupValues[1]
+            .trim()
+            .trimEnd('.', ',', ';', '!')
+            .replace(Regex("""\s+"""), " ")
     }
 
     private fun maneuverFor(lower: String, distance: Int, iconSide: String?): Maneuver {

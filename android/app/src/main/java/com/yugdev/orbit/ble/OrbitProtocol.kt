@@ -18,6 +18,7 @@ object OrbitProtocol {
     val CMD_UUID: UUID = UUID.fromString("4f524249-5400-4f52-4249-540000000005")
     val APP_UUID: UUID = UUID.fromString("4f524249-5400-4f52-4249-540000000006")
     val TIME_UUID: UUID = UUID.fromString("4f524249-5400-4f52-4249-540000000007")
+    val ROAD_UUID: UUID = UUID.fromString("4f524249-5400-4f52-4249-540000000008")
 
     val CCCD_UUID: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 
@@ -56,6 +57,11 @@ object OrbitProtocol {
     // TIME characteristic (phone -> display): 8 bytes, UTC epoch seconds plus
     // the phone's current UTC offset in minutes (signed).
     const val TIME_FRAME_LEN = 8
+
+    // ROAD characteristic (phone -> display): fixed 20 bytes, fits the default
+    // ATT payload. The road name is UTF-8, truncated on a character boundary.
+    const val ROAD_FRAME_LEN = 20
+    const val ROAD_LABEL_MAX = 17
 
     fun encodeTime(epochSeconds: Long, tzOffsetMinutes: Int): ByteArray {
         val out = ByteArray(TIME_FRAME_LEN)
@@ -108,6 +114,16 @@ object OrbitProtocol {
             batteryPercent = data[4].toInt() and 0xFF,
             lastSeq = (data[5].toInt() and 0xFF) or ((data[6].toInt() and 0xFF) shl 8)
         )
+    }
+
+    fun encodeRoad(label: String): ByteArray {
+        val out = ByteArray(ROAD_FRAME_LEN)
+        out[0] = MAGIC.toByte()
+        out[1] = VERSION.toByte()
+        val labelBytes = truncateUtf8(label.trim(), ROAD_LABEL_MAX)
+        out[2] = labelBytes.size.toByte()
+        labelBytes.copyInto(out, destinationOffset = 3)
+        return out
     }
 
     fun encodeCall(type: Int, label: String): ByteArray {

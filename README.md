@@ -24,7 +24,7 @@ foreground service fixed it (median delivery lag 0.13 s, zero heartbeat gaps
 
 **Steps 2-5 (BLE link + render) are implemented.** The app scans for the ESP32
 by service UUID, connects as a GATT client, classifies the maneuver on the
-phone, and writes NAV, APP, CALL and TIME frames. Firmware `0.2.2` advertises,
+phone, and writes NAV, APP, CALL, TIME and ROAD frames. Firmware `0.2.3` advertises,
 logs every frame over serial, and renders the GC9A01: maneuver glyphs,
 status/app screens, call overlay, 12-hour local clock, battery badge and ring
 gauge, and the full-screen charging animation with ring sparkles. Short,

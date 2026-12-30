@@ -72,7 +72,7 @@
 
 namespace {
 
-constexpr char FIRMWARE_VERSION[] = "0.2.2";
+constexpr char FIRMWARE_VERSION[] = "0.2.6";
 constexpr uint8_t FW_MAJOR = 0;
 constexpr uint8_t FW_MINOR = 2;
 
@@ -118,6 +118,7 @@ const BLEUUID CALL_UUID(orbit::CALL_UUID);
 const BLEUUID CMD_UUID(orbit::CMD_UUID);
 const BLEUUID APP_UUID(orbit::APP_UUID);
 const BLEUUID TIME_UUID(orbit::TIME_UUID);
+const BLEUUID ROAD_UUID(orbit::ROAD_UUID);
 
 BLEServer server;
 BLECharacteristic statusCharacteristic;
@@ -483,6 +484,34 @@ void onTimeWrite(BLECharacteristic characteristic, const BLEConnInfo& connection
     orbit::display::requestTime(frame.epochSeconds, frame.tzOffsetMinutes);
 }
 
+void onRoadWrite(BLECharacteristic characteristic, const BLEConnInfo& connection) {
+    (void)connection;
+    size_t len = 0;
+    const uint8_t* data = characteristic.getValue(&len);
+
+    orbit::RoadFrame frame;
+    if (!orbit::parseRoad(data, len, frame)) {
+        Serial.printf("[road] rejected len=%u magic=%02X version=%02X\n",
+                      static_cast<unsigned>(len),
+                      len > 0 ? data[0] : 0,
+                      len > 1 ? data[1] : 0);
+        return;
+    }
+
+    Serial.printf("[road] labelLen=%u label=\"",
+                  static_cast<unsigned>(frame.labelLen));
+    for (uint8_t i = 0; i < frame.labelLen; ++i) {
+        const unsigned char c = static_cast<unsigned char>(frame.label[i]);
+        if (c >= 0x20 && c < 0x7F && c != '"' && c != '\\') {
+            Serial.print(static_cast<char>(c));
+        } else {
+            Serial.printf("\\x%02X", c);
+        }
+    }
+    Serial.println("\"");
+    orbit::display::requestRoad(frame.label);
+}
+
 }  // namespace
 
 void setup() {
@@ -609,6 +638,7 @@ void setup() {
         }
         activeCallType = 0;
         orbit::display::requestCall(orbit::CALL_ENDED, "");
+        orbit::display::requestRoad("");
         orbit::display::setLink(false);
         s.startAdvertising();
         requestBlink(3);
@@ -712,6 +742,16 @@ void setup() {
     }
     time.onWrite(onTimeWrite);
 
+    BLECharacteristic road = service.createCharacteristic(
+        ROAD_UUID, BLEProperty::Write, BLEPermission::WriteOpen);
+    if (!road) {
+        Serial.println("[ble] ROAD characteristic failed");
+        while (true) {
+            blinkBlocking(3, 300, 300);
+        }
+    }
+    road.onWrite(onRoadWrite);
+
     BTStatus serverStatus = server.start();
     if (!serverStatus) {
         Serial.printf("[ble] server start failed: %s\n", serverStatus.toString());
@@ -743,6 +783,7 @@ void setup() {
     Serial.println("[ble] write 13 bytes to NAV; status is notified on ...0002");
     Serial.println("[ble] write 20 bytes to CALL ...0004; CMD ...0005 indicates button events");
     Serial.println("[ble] write 8 bytes to APP ...0006 (recording + active Maps journey)");
+    Serial.println("[ble] write 20 bytes to ROAD ...0008 (road name for the current turn)");
     Serial.println("[ble] press 'b' + Enter in this monitor to erase stored bonds");
     Serial.println("[lcd] 'n' previews glyphs, 'q' live, 'c' toggles test call, 'd' simulates short press, 'k' toggles clock, 'g' test charging, 's' battery diagnostics, 'p' probe ADC pins");
 }

@@ -1,6 +1,6 @@
 # Orbit firmware
 
-ESP32-S3 SuperMini firmware for the handlebar display. Firmware `0.2.2` covers
+ESP32-S3 SuperMini firmware for the handlebar display. Firmware `0.2.6` covers
 **step 3** (blink, BLE advertising, connect with nRF Connect), **step 4**
 (GC9A01 render of the maneuver), **step 5** (NAV write characteristic + STATUS
 notify), app-state screens (`APP` recording/journey flags), calls (CALL overlay
@@ -15,9 +15,12 @@ advertising, requested 100–200 ms connection interval). `0.2.1` configures the
 boosted 5 V supply path used with the IP5306 power-bank module: low-battery
 shutdown at 3.2 V, gauge mapped to 3.2–4.2 V, and charging sense taken from the
 module/charger Type-C VBUS rather than the boosted 5 V rail. `0.2.2` spells out
-the navigation instruction above the distance (`TURN LEFT` / `IN 200 M`,
-`KEEP RIGHT` / `IN 500 M`, `GO STRAIGHT` / `FOR 2.8 KM`) and hides the
-distance row on status-only screens (`ARRIVED`, `REROUTING`, `OFF ROUTE`). On the stock
+the navigation instruction above the distance (`TURN LEFT` / `IN 200M`,
+`KEEP RIGHT` / `IN 500M`, `GO STRAIGHT` / `FOR 2.8KM`) and hides the
+distance row on status-only screens (`ARRIVED`, `REROUTING`, `OFF ROUTE`).
+`0.2.3` accepts a 20-byte `ROAD` write (...0008) and draws a small dim
+`ONTO <ROAD>` line beneath the distance on turn-like maneuvers only; straight
+stretches and status screens stay clean. On the stock
 BAT60B + LDO path, set `-DORBIT_LOW_BATTERY_MV=3700` and use a 3.7–4.2 V gauge
 curve. The serial log
 still mirrors every frame, so a panel problem is never a blind spot.
@@ -38,12 +41,15 @@ tables and low-battery notes in
 - Accepts a 13-byte NAV write, prints the decoded frame over USB serial, and
   draws the maneuver on the GC9A01 (amber glyph scaled to 78%, instruction
   label, turn distance, and ETA on separate lines). The label and distance read
-  together as one phrase: `TURN LEFT` / `IN 200 M`, `GO STRAIGHT` /
-  `FOR 2.8 KM`, `TAKE 1ST EXIT` / `IN 80 M`. The smaller `IN` or `FOR` sits on
+  together as one phrase: `TURN LEFT` / `IN 200M`, `GO STRAIGHT` /
+  `FOR 2.8KM`, `TAKE 1ST EXIT` / `IN 80M`. The smaller `IN` or `FOR` sits on
   the distance line, baseline-aligned with the large distance text. Straight
   stretches use `FOR`; turns and arrival use `IN`. If the phone sends no
-  distance, the preposition is omitted. ETA below 60 min stays `ETA 45 MIN`;
-  60 min or more uses combined `ETA 1HR 40M`.
+  distance, the preposition is omitted. When the phone sends a road name on
+  `ROAD`, turn-like maneuvers add a small dim `ONTO MG ROAD` line at the
+  bottom, truncated with `..` if long; straight and status screens hide it.
+  ETA below 60 min stays `ETA 45 MIN`; 60 min or more uses combined
+  `ETA 1HR 40M`.
 - Draws the outer ring as a battery gauge on every screen: starts at 12 o'clock
   and fills clockwise to the measured percentage, leaving the black gap for the
   remainder (100% closes the circle). Green above 70%, orange 25–70%, red below
@@ -236,7 +242,7 @@ You do not need a navigation session to review the glyphs:
   `MAKE A U-TURN`, `U-TURN LEFT`, `U-TURN RIGHT`, `TAKE 1ST/2ND/3RD EXIT`,
   `TAKE ROUNDABOUT`, `MERGE`, `KEEP LEFT`, `KEEP RIGHT`, `TAKE RAMP`,
   `TAKE EXIT`, `ARRIVED`, `REROUTING`, `OFF ROUTE`, `STARTING NAV`,
-  `DESTINATION`). Distance-bearing instructions show `IN 250 M`, except
+  `DESTINATION`). Distance-bearing instructions show `IN 250M`, except
   straight-ahead which shows `FOR 250 M`; status-only screens omit the
   distance.
   The serial log names the protocol code and canonical maneuver text.
@@ -270,7 +276,7 @@ traffic and both defaults flip.
 ## Serial log
 
 ```
-Orbit display firmware 0.2.2 (CPU 80 MHz)
+Orbit display firmware 0.2.6 (CPU 80 MHz)
 [bat] ADC GPIO2, divider 2.00:1 (max 6.60 V at battery)
 [bat] charge sense GPIO4, threshold 2550 mV
 [lcd] GC9A01 ready (SCLK 12, MOSI 11, CS 10, DC 9, RST 8)
@@ -479,8 +485,8 @@ If a 0.1.2+ build still shows nothing:
    KP 682030 Li-Po and measure its charge current (check the `BOOST` jumper
    choice).
 3. Ride test: confirm the arrow/distance track real Maps maneuvers, the scaled
-   amber glyph clears the instruction label (`TURN LEFT` / `IN 200 M`,
-   `GO STRAIGHT` / `FOR 2.8 KM`), and long ETA shows `ETA 1HR 40M`.
+   amber glyph clears the instruction label (`TURN LEFT` / `IN 200M`,
+   `GO STRAIGHT` / `FOR 2.8KM`), and long ETA shows `ETA 1HR 40M`.
 4. Real-call test: verify the caller label on the OnePlus CPH2723 and that the
    app's `ANSWER_PHONE_CALLS` permission allows `TelecomManager.endCall()`.
 5. Wire the button and decide whether to add a panel power latch for true OFF

@@ -46,21 +46,23 @@ constexpr uint16_t COLOR_CHARGE = 0x07E0;  // charging icon / sparkle green
 constexpr uint16_t COLOR_WAVE = 0x9FF3;    // pale mint for water/star highlights
 
 constexpr int16_t CENTER_X = 120;
-constexpr int16_t CENTER_Y = 105;
+constexpr int16_t CENTER_Y = 97;
 constexpr int16_t RING_R = 119;
 
 // Shrink the maneuver glyph around its centre. The 240 px round panel leaves
 // little room between the ETA, icon, direction label and distance; scaling
 // and nudging the glyph gives clear margins above and below the icon.
-constexpr float GLYPH_SCALE = 0.78f;
+constexpr float GLYPH_SCALE = 0.72f;
 
-// Navigation text rows, spaced so the turn label has top/bottom margin and
-// the distance line ("IN 300 M") stays clear of both the label and the round
-// bezel. The distance row is raised slightly to make room for the "IN" prefix
-// beside the larger 3x distance text.
-constexpr int16_t TURN_LABEL_Y = 164;
-constexpr int16_t DISTANCE_Y = 184;
-constexpr int16_t DISTANCE_MAX_W = 146;
+// Navigation text rows with clear breathing room above and below each line:
+// glyph -> label (9 px), label -> distance (12 px), distance -> road (8 px).
+constexpr int16_t TURN_LABEL_Y = 152;
+constexpr int16_t DISTANCE_Y = 180;
+constexpr int16_t DISTANCE_MAX_W = 152;
+// Small dim road-name line below the distance. At 1x on this round panel the
+// safe width is 17 chars (102 px), inside the battery ring at the bottom.
+constexpr int16_t ROAD_Y = 212;
+constexpr size_t ROAD_MAX_CHARS = 17;
 
 // Used only when the phone cannot tell which way a U-turn bends (generic
 // 0x08): India drives on the left, so exits peel left and U-turns bend right.
@@ -111,6 +113,11 @@ volatile bool callPending = false;
 volatile uint8_t reqCallType = 0;
 char reqCallLabel[17] = {0};
 
+// ROAD request (road name for the current instruction), copied under a lock.
+portMUX_TYPE roadMux = portMUX_INITIALIZER_UNLOCKED;
+volatile bool roadPending = false;
+char reqRoadLabel[orbit::ROAD_LABEL_MAX + 1] = {0};
+
 // What is currently on the glass (loop task only).
 enum class Screen : uint8_t {
     NONE,
@@ -149,6 +156,7 @@ bool idleSeen = false;
 uint8_t navManeuver = 0;
 uint16_t navDistance = orbit::UNKNOWN;
 uint16_t navEta = orbit::UNKNOWN;
+char navRoad[orbit::ROAD_LABEL_MAX + 1] = {0};
 uint32_t splashStartMs = 0;
 uint32_t splashNextMs = 0;
 uint8_t callState = 0;
@@ -507,7 +515,11 @@ void drawClockTime(uint32_t secondOfDay) {
                  static_cast<unsigned>(s));
     }
     constexpr int16_t TIME_Y = 96;
+    constexpr int16_t MER_Y = 136;
     constexpr uint8_t TIME_SIZE = 4;
+    constexpr int16_t MER_SIZE = 2;
+    constexpr int16_t MER_W = 6 * MER_SIZE;
+    constexpr int16_t MER_H = 8 * MER_SIZE;
     constexpr int16_t TIME_CHAR_W = 6 * TIME_SIZE;
     constexpr int16_t TIME_CHAR_H = 8 * TIME_SIZE;
     const int16_t timeX = static_cast<int16_t>(
@@ -517,7 +529,7 @@ void drawClockTime(uint32_t secondOfDay) {
         // First paint of the clock screen: clear the whole fixed-width band.
         gfx->fillRect(20, 92, 200, 54, COLOR_BG);
         drawCenteredText(buf, TIME_Y, TIME_SIZE, COLOR_TEXT);
-        if (clockSynced) drawCenteredText(meridiem, 130, 2, COLOR_DIM);
+        if (clockSynced) drawCenteredText(meridiem, MER_Y, MER_SIZE, COLOR_DIM);
     } else {
         // Per-second update: repaint only the digits that changed. Clearing
         // the entire time band each second produced a visible blink (the band
@@ -533,12 +545,9 @@ void drawClockTime(uint32_t secondOfDay) {
         }
         if (clockSynced &&
             strncmp(meridiem, clockDrawnMeridiem, 2) != 0) {
-            constexpr int16_t MER_SIZE = 2;
-            constexpr int16_t MER_W = 6 * MER_SIZE;
-            constexpr int16_t MER_H = 8 * MER_SIZE;
-            gfx->fillRect((240 - 2 * MER_W) / 2, 130, 2 * MER_W, MER_H,
+            gfx->fillRect((240 - 2 * MER_W) / 2, MER_Y, 2 * MER_W, MER_H,
                           COLOR_BG);
-            drawCenteredText(meridiem, 130, MER_SIZE, COLOR_DIM);
+            drawCenteredText(meridiem, MER_Y, MER_SIZE, COLOR_DIM);
         }
     }
     strncpy(clockDrawnTime, buf, sizeof(clockDrawnTime) - 1);
@@ -552,7 +561,7 @@ void drawClock(uint32_t secondOfDay, uint32_t now) {
     gfx->fillScreen(COLOR_BG);
     drawRing(now);
     drawBatteryBadge();
-    drawCenteredText("LOCAL TIME", 62, 2, COLOR_DIM);
+    drawCenteredText("TIME", 62, 2, COLOR_DIM);
     drawClockTime(secondOfDay);
     // Leave clear breathing room below the AM/PM line so the hint does not
     // crowd it; still well inside the round bezel.
@@ -1057,7 +1066,7 @@ NavInstruction instructionFor(uint8_t maneuver) {
 }
 
 // Turn label row: the action only ("TURN LEFT", "KEEP RIGHT"). The distance
-// row below joins it as one sentence ("IN 300 M").
+// row below joins it as one sentence ("IN 300M").
 void drawInstructionLabel(uint8_t maneuver) {
     drawCenteredText(instructionFor(maneuver).action, TURN_LABEL_Y, 2,
                      COLOR_INK);
@@ -1084,17 +1093,17 @@ void formatDistance(uint16_t distanceM, char* buf, size_t bufSize) {
     if (distanceM == orbit::UNKNOWN) {
         snprintf(buf, bufSize, "--");
     } else if (distanceM >= 1000) {
-        snprintf(buf, bufSize, "%u.%u KM",
+        snprintf(buf, bufSize, "%u.%uKM",
                  static_cast<unsigned>(distanceM / 1000),
                  static_cast<unsigned>((distanceM % 1000) / 100));
     } else {
-        snprintf(buf, bufSize, "%u M", static_cast<unsigned>(distanceM));
+        snprintf(buf, bufSize, "%uM", static_cast<unsigned>(distanceM));
     }
 }
 
 // Distance row. Known distances get a smaller preposition ("IN" or "FOR")
 // on the same baseline as the large 3x distance, so the screen reads
-// "TURN LEFT" / "IN 300 M" or "GO STRAIGHT" / "FOR 2.8 KM". Longer values
+// "TURN LEFT" / "IN 300M" or "GO STRAIGHT" / "FOR 2.8KM". Longer values
 // fall back to 2x for the whole line so they never clip against the round
 // bezel. Unknown distance keeps "--" with no preposition.
 void drawDistance(uint16_t distanceM, const char* preposition, int16_t y) {
@@ -1109,7 +1118,7 @@ void drawDistance(uint16_t distanceM, const char* preposition, int16_t y) {
 
     constexpr uint8_t PREFIX_SIZE = 2;
     constexpr uint8_t DIST_SIZE = 3;
-    constexpr int16_t GAP = 2;
+    constexpr int16_t GAP = 8;
     const int16_t prefixW =
         static_cast<int16_t>(strlen(preposition)) * 6 * PREFIX_SIZE;
     const int16_t distW =
@@ -1134,7 +1143,7 @@ void drawDistance(uint16_t distanceM, const char* preposition, int16_t y) {
                      COLOR_TEXT);
 }
 
-void sanitizeCaller(const char* src, char* out, size_t outSize) {
+void sanitizeText(const char* src, char* out, size_t outSize) {
     if (outSize == 0) return;
     size_t j = 0;
     bool lastQuestion = false;
@@ -1174,7 +1183,7 @@ void drawCall(uint8_t state, const char* label, uint32_t now) {
                      ringing ? COLOR_LINK : COLOR_WARN);
 
     char clean[orbit::CALL_LABEL_MAX + 2];
-    sanitizeCaller(label, clean, sizeof(clean));
+    sanitizeText(label, clean, sizeof(clean));
     if (clean[0] == '\0') {
         snprintf(clean, sizeof(clean), "%s",
                  ringing ? "UNKNOWN CALLER" : "CONNECTED");
@@ -1189,8 +1198,59 @@ void drawCall(uint8_t state, const char* label, uint32_t now) {
     drawBatteryBadge();
 }
 
+// Road name line is only shown where it helps the rider choose the right
+// turn/exit. Straight stretches and status screens stay uncluttered.
+bool showsRoadName(uint8_t maneuver) {
+    switch (maneuver) {
+        case 0x02:
+        case 0x03:
+        case 0x04:
+        case 0x05:
+        case 0x06:
+        case 0x07:
+        case 0x08:
+        case 0x09:
+        case 0x0A:
+        case 0x0B:
+        case 0x0C:
+        case 0x0D:
+        case 0x0E:
+        case 0x0F:
+        case 0x10:
+        case 0x11:
+        case 0x17:
+        case 0x18:
+            return true;
+        default:
+            return false;
+    }
+}
+
+void drawRoadName(uint8_t maneuver, const char* road) {
+    if (!showsRoadName(maneuver) || road == nullptr || road[0] == '\0') return;
+    constexpr char PREFIX[] = "ONTO ";
+    constexpr size_t PREFIX_LEN = sizeof(PREFIX) - 1;
+    constexpr size_t NAME_CHARS = ROAD_MAX_CHARS - PREFIX_LEN;  // 13
+    const size_t roadLen = strlen(road);
+    const size_t take = roadLen <= NAME_CHARS ? roadLen : NAME_CHARS - 2;
+    char line[ROAD_MAX_CHARS + 1];
+    memcpy(line, PREFIX, PREFIX_LEN);
+    for (size_t i = 0; i < take; ++i) {
+        char c = road[i];
+        if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+        line[PREFIX_LEN + i] = c;
+    }
+    size_t len = PREFIX_LEN + take;
+    if (roadLen > NAME_CHARS) {
+        line[len++] = '.';
+        line[len++] = '.';
+    }
+    line[len] = '\0';
+    drawCenteredText(line, ROAD_Y, 1, COLOR_DIM);
+}
+
 void drawNav(uint8_t maneuver, uint16_t distanceM, uint16_t etaMin,
-             uint32_t now) {
+             const char* road, uint32_t now) {
     gfx->fillScreen(COLOR_BG);
     drawEta(etaMin);
     drawGlyph(maneuver);
@@ -1199,16 +1259,18 @@ void drawNav(uint8_t maneuver, uint16_t distanceM, uint16_t etaMin,
     if (inst.preposition != nullptr) {
         drawDistance(distanceM, inst.preposition, DISTANCE_Y);
     }
+    drawRoadName(maneuver, road);
     drawRing(now);
     drawBatteryBadge();
 }
 
 // Partial update regions stay strictly inside the link ring. Clearing only the
 // element that changed avoids the full-black flash from fillScreen().
-void clearGlyphArea() { gfx->fillRect(60, 50, 120, 112, COLOR_BG); }
+void clearGlyphArea() { gfx->fillRect(60, 48, 120, 102, COLOR_BG); }
 void clearEtaArea() { gfx->fillRect(49, 27, 142, 17, COLOR_BG); }
-void clearTurnLabelArea() { gfx->fillRect(30, 162, 180, 18, COLOR_BG); }
-void clearDistanceArea() { gfx->fillRect(47, 182, 146, 26, COLOR_BG); }
+void clearTurnLabelArea() { gfx->fillRect(30, 150, 180, 18, COLOR_BG); }
+void clearDistanceArea() { gfx->fillRect(43, 178, 154, 27, COLOR_BG); }
+void clearRoadArea() { gfx->fillRect(65, 210, 110, 12, COLOR_BG); }
 void clearBatteryBadgeArea() { gfx->fillRect(94, 5, 52, 10, COLOR_BG); }
 
 constexpr uint32_t MORPH_MS = 280;
@@ -1262,7 +1324,8 @@ void drawMorphFrame(uint32_t now) {
 
 void updateNav(uint8_t maneuver, uint16_t distanceM, uint16_t etaMin,
                uint8_t oldManeuver, uint16_t oldDistance, uint16_t oldEta,
-               bool batteryChanged, uint32_t now) {
+               const char* road, bool roadChanged, bool batteryChanged,
+               uint32_t now) {
     const bool maneuverChanged = maneuver != oldManeuver;
     if (maneuverChanged) {
         startGlyphMorph(oldManeuver, maneuver, now);
@@ -1279,6 +1342,10 @@ void updateNav(uint8_t maneuver, uint16_t distanceM, uint16_t etaMin,
         if (inst.preposition != nullptr) {
             drawDistance(distanceM, inst.preposition, DISTANCE_Y);
         }
+    }
+    if (maneuverChanged || roadChanged) {
+        clearRoadArea();
+        drawRoadName(maneuver, road);
     }
     if (batteryChanged) {
         clearBatteryBadgeArea();
@@ -1500,6 +1567,20 @@ void requestIdle() {
     idlePending = true;
 }
 
+void requestRoad(const char* label) {
+    portENTER_CRITICAL(&roadMux);
+    size_t n = 0;
+    if (label != nullptr) {
+        while (label[n] != '\0' && n < orbit::ROAD_LABEL_MAX) {
+            reqRoadLabel[n] = label[n];
+            ++n;
+        }
+    }
+    reqRoadLabel[n] = '\0';
+    roadPending = true;
+    portEXIT_CRITICAL(&roadMux);
+}
+
 void requestApp(bool isRecording, bool mapsJourneyActive) {
     portENTER_CRITICAL(&appMux);
     reqRecording = isRecording;
@@ -1614,6 +1695,27 @@ void render(uint32_t now) {
         }
     }
 
+    // Consume the road-name update, if any.
+    bool hasPendingRoad = false;
+    char newRoad[sizeof(navRoad)] = {0};
+    portENTER_CRITICAL(&roadMux);
+    if (roadPending) {
+        roadPending = false;
+        hasPendingRoad = true;
+        memcpy(newRoad, reqRoadLabel, sizeof(newRoad));
+    }
+    portEXIT_CRITICAL(&roadMux);
+    bool roadChanged = false;
+    if (hasPendingRoad) {
+        char clean[sizeof(navRoad)] = {0};
+        sanitizeText(newRoad, clean, sizeof(clean));
+        if (strncmp(clean, navRoad, sizeof(navRoad)) != 0) {
+            memcpy(navRoad, clean, sizeof(navRoad));
+            navRoad[sizeof(navRoad) - 1] = '\0';
+            roadChanged = true;
+        }
+    }
+
     batteryValid = orbit::battery::valid();
     batteryPercent = orbit::battery::percent();
     batteryCharging = orbit::battery::charging();
@@ -1652,6 +1754,7 @@ void render(uint32_t now) {
         idlePending = false;
         navPending = false;
         haveNav = false;
+        navRoad[0] = '\0';
         idleSeen = true;
     }
     if (navPending) {
@@ -1666,6 +1769,7 @@ void render(uint32_t now) {
     // If an APP=false state arrived after a late NAV write, drop that stale NAV.
     if (appKnown && (!recording || !journeyActive) && !previewOverride) {
         haveNav = false;
+        navRoad[0] = '\0';
     }
 
     Screen base;
@@ -1710,7 +1814,8 @@ void render(uint32_t now) {
         if (screen == Screen::NAV) {
             redraw = navManeuver != drawnManeuver ||
                      navDistance != drawnDistance ||
-                     navEta != drawnEta;
+                     navEta != drawnEta ||
+                     roadChanged;
         } else if (screen == Screen::CALL) {
             redraw = callState != drawnCallState ||
                      strncmp(callLabel, drawnCallLabel, sizeof(callLabel)) != 0;
@@ -1779,13 +1884,13 @@ void render(uint32_t now) {
             if (!screenChanged) {
                 updateNav(navManeuver, navDistance, navEta,
                           drawnManeuver, drawnDistance, drawnEta,
-                          batteryChanged, now);
+                          navRoad, roadChanged, batteryChanged, now);
                 if (navMorphActive &&
                     static_cast<int32_t>(now - navMorphNextMs) >= 0) {
                     drawMorphFrame(now);
                 }
             } else {
-                drawNav(navManeuver, navDistance, navEta, now);
+                drawNav(navManeuver, navDistance, navEta, navRoad, now);
             }
             drawnManeuver = navManeuver;
             drawnDistance = navDistance;

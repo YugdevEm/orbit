@@ -5,12 +5,13 @@ display (GATT **peripheral/server**). The phone scans for the service UUID,
 connects, and writes a compact navigation state. The display never receives
 images or JSON; it renders the maneuver from an enum.
 
-Status: **v1 implemented** in firmware `0.2.0` (advertise, NAV/APP/CALL/TIME
-write, STATUS notify with measured battery percent and charging bit when the
-sense dividers are wired, CMD indicate, serial log, GC9A01 render,
+Status: **v1 implemented** in firmware `0.2.6` (advertise, NAV/APP/CALL/TIME/
+ROAD write, STATUS notify with measured battery percent and charging bit when
+the sense dividers are wired, CMD indicate, serial log, GC9A01 render,
 recording/journey screens, call overlay, double-press clock, full-screen
 charging animation with flowing ring sparkles, typed status and glyph-morph
-animations, boot logo animation) and app `0.3.4` (scan, connect, write, classify, mirrored-icon
+animations, boot logo animation) and app `0.3.5` (scan, connect, write, classify, mirrored-icon,
+road-name extraction)
 U-turn side, active Maps journey tracking, app-state screens, call overlay,
 button drop command, TIME sync). Bonding and the `CONFIG` characteristic are
 still open.
@@ -25,6 +26,7 @@ GATT server             ◀──────────────▶  GATT c
                         ◀───────────────  APP write (8 bytes)
                         ◀───────────────  TIME write (8 bytes)
                         ◀───────────────  CALL write (20 bytes)
+                        ◀───────────────  ROAD write (20 bytes)
                         ───────────────▶  STATUS notify (8 bytes)
                         ───────────────▶  CMD indicate (8 bytes)
 ```
@@ -52,6 +54,7 @@ Readable project UUIDs, not registered with the Bluetooth SIG:
 | `CMD` characteristic | `4f524249-5400-4f52-4249-540000000005` |
 | `APP` characteristic | `4f524249-5400-4f52-4249-540000000006` |
 | `TIME` characteristic | `4f524249-5400-4f52-4249-540000000007` |
+| `ROAD` characteristic | `4f524249-5400-4f52-4249-540000000008` |
 
 ### Advertising payload
 
@@ -74,23 +77,24 @@ Readable project UUIDs, not registered with the Bluetooth SIG:
 | `CMD` | display → phone | Indicate | Encrypted (bonded) | 8 bytes |
 | `APP` | phone → display | Write | Encrypted (bonded) | 8 bytes |
 | `TIME` | phone → display | Write | Encrypted (bonded) | 8 bytes |
+| `ROAD` | phone → display | Write | Encrypted (bonded) | 20 bytes |
 
 `NAV` uses **Write With Response** in v1. At Maps' ~0.5–1 Hz update rate the
 extra round trip is irrelevant, and `onCharacteristicWrite` gives a per-frame
 ACK. `Write Without Response` can be added later with a sequence-based
 fallback.
 
-`APP`, `TIME`, and `CALL` also use **Write With Response** and are written only
-on a state change or sync tick. They share the single outstanding-write queue
-with `NAV`; `APP` is sent before a pending `NAV` frame so the display applies
-the new app state before new navigation data, and `TIME` is sent after `APP`
-before pending navigation. `CMD` uses **Indicate** so the phone's GATT stack
-acknowledges the button command; it is only armed once the phone subscribes to
-its CCCD.
+`APP`, `TIME`, `CALL`, and `ROAD` also use **Write With Response** and are
+written only on a state change or sync tick. They share the single outstanding-
+write queue with `NAV`; `APP` is sent before a pending `NAV` frame so the
+display applies the new app state before new navigation data, and `TIME` is
+sent after `APP` before pending navigation. `CMD` uses **Indicate** so the
+phone's GATT stack acknowledges the button command; it is only armed once the
+phone subscribes to its CCCD.
 
-The 13-byte `NAV`, 8-byte `APP`, 8-byte `TIME`, and 20-byte `CALL` frames fit
-the default 20-byte ATT payload, so the link works without MTU negotiation. v1 does not
-request a larger MTU; add it when a `TEXT` characteristic appears.
+The 13-byte `NAV`, 8-byte `APP`, 8-byte `TIME`, 20-byte `CALL`, and 20-byte
+`ROAD` frames fit the default 20-byte ATT payload, so the link works without
+MTU negotiation. v1 does not request a larger MTU.
 
 ## 3. NAV frame (13 bytes, little-endian)
 
@@ -236,7 +240,34 @@ Rules:
 - The phone re-sends the latest active call after reconnect. Older firmware
   without `CALL` never receives the update; the phone keeps sending `NAV`.
 
-## 7. CMD frame (8 bytes, little-endian)
+## 7. ROAD frame (20 bytes, little-endian)
+
+| Offset | Size | Field | Notes |
+|---|---|---|---|
+| 0 | 1 | magic | `0x4F` (`'O'`) |
+| 1 | 1 | version | `0x01` |
+| 2 | 1 | label length | `0..17` bytes |
+| 3 | 17 | road name | UTF-8, zero-padded, may be empty |
+
+Rules:
+
+- The road name is the destination of the current instruction, extracted from
+  the Maps title where present, e.g. `Turn left onto MG Road` → `MG Road`,
+  `Turn right on Karikath Lane` → `Karikath Lane`. Send only the road name, not
+  the full instruction. Truncate to 17 UTF-8 bytes on a character boundary.
+- Write `ROAD` when the road name changes, when a new journey starts, and with
+  an empty label when navigation ends or the current instruction has no road
+  name. Re-send the latest road after reconnect.
+- The firmware displays `ONTO <ROAD NAME>` as a small dim 1× line below the
+  distance only for turn-like maneuvers (left/right/slight/sharp, U-turn,
+  roundabouts, merge, keep/fork, ramp/exit). It is hidden for straight
+  stretches, arrival, rerouting, off-route, destination, and status screens.
+  The display uppercases ASCII, truncates long names with `..`, and caps the
+  line at 17 characters so it stays inside the round bezel.
+- `ROAD` is independent of `NAV`: a road update never clears the maneuver or
+  distance, and older firmware without `ROAD` simply ignores the write.
+
+## 8. CMD frame (8 bytes, little-endian)
 
 | Offset | Size | Field | Notes |
 |---|---|---|---|
@@ -261,7 +292,7 @@ Rules:
 - Older phones/apps without `CMD` never subscribe; the firmware simply reports
   that the phone has not enabled CMD indications.
 
-## 8. STATUS frame (8 bytes, display → phone)
+## 9. STATUS frame (8 bytes, display → phone)
 
 | Offset | Size | Field | Notes |
 |---|---|---|---|
@@ -298,7 +329,7 @@ diode, so a simple divider works but must be above the threshold margin. The
 the tested SuperMini GPIO 3 had no onboard VBUS divider, so the external
 GPIO 4 divider is required for reliable charging detection.
 
-## 9. Connection lifecycle
+## 10. Connection lifecycle
 
 **Phone**
 
@@ -341,7 +372,7 @@ button on the display enables pairing for 60 s; otherwise pairing is disabled.
 This prevents a nearby phone from painting fake turns without adding a keypad.
 The trade-off is that Just Works is unauthenticated within that 60 s window.
 
-## 10. Android permissions and service
+## 11. Android permissions and service
 
 Manifest:
 
@@ -377,13 +408,13 @@ Manifest:
 - Scan mode `LOW_LATENCY` while connecting; `LOW_POWER`/`autoConnect` for
   long-lived reconnection. Use a 30 s scan window rather than scanning forever.
 
-## 11. Display behaviour (v1)
+## 12. Display behaviour (v1)
 
 - Show the amber arrow glyph at 78% of its original size, the instruction
   label, the distance to the turn (`650 m`, `2.8 km`) and the ETA on separate
   lines so they are never confused. Label and distance form one sentence:
-  `TURN LEFT` / `IN 650 M`, `GO STRAIGHT` / `FOR 2.8 KM`, `TAKE 1ST EXIT` /
-  `IN 80 M`, `KEEP RIGHT` / `IN 200 M`. The smaller preposition (`IN` for
+  `TURN LEFT` / `IN 650M`, `GO STRAIGHT` / `FOR 2.8KM`, `TAKE 1ST EXIT` /
+  `IN 80M`, `KEEP RIGHT` / `IN 200M`. The smaller preposition (`IN` for
   turns/arrival, `FOR` for straight stretches) is drawn on the distance row,
   baseline-aligned with the large distance text. If `distance_m` is unknown
   (`0xFFFF`), the preposition is omitted. ETA below 60 min is `ETA 24 MIN`;
@@ -403,8 +434,9 @@ Manifest:
   `TAKE ROUNDABOUT`, `KEEP LEFT` / `KEEP RIGHT`, `TAKE RAMP`, `TAKE EXIT`.
   `GO STRAIGHT` uses `FOR <distance>` instead of `IN` so a long straight
   section doesn't read like an imminent turn.
-- No free-form instruction text in v1. A `TEXT` characteristic can be added
-  later; the circular screen has little room for it. Fixed status screens are
+- Road names arrive on `ROAD` and are drawn as a small dim `ONTO <ROAD>` line
+  at the bottom only for turn-like maneuvers (see section 7). No free-form
+  instruction text is drawn; fixed status screens are
   drawn from the `APP` state: `START RECORDING / IN ORBIT APP` when recording
   is off, `START JOURNEY / IN GOOGLE MAPS` when recording is on but no Maps
   journey notification is active, and `JOURNEY ACTIVE / WAITING FOR MAPS` if a
@@ -464,7 +496,7 @@ circuit stays powered and the glass may remain faintly lit. True zero-current
 OFF requires a hardware power latch/MOSFET; wake uses `EXT0` low level on the
 button pin, which must be an RTC GPIO (0–21).
 
-## 12. What the phone sends
+## 13. What the phone sends
 
 `LoggerService` already captures the notification. Classification stays on
 Android:
@@ -476,6 +508,8 @@ subText "Arrive 6:24 pm"      -> eta_min = (arrival - now) / 60
 title "Arriving"              -> maneuver 0x12, distance 0
 title "Rerouting..."          -> maneuver 0x13
 title "Starting navigation…"  -> maneuver 0x15
+"Turn left onto MG Road"      -> ROAD label "MG Road"
+"Turn right on Karikath Lane" -> ROAD label "Karikath Lane"
 ```
 
 Never send the icon PNG. The icon is only a logging artifact for clustering
@@ -505,7 +539,7 @@ Telephony CALL_STATE_IDLE     -> CALL 0x03 (ended)
 display short press during call -> CMD 0x01 -> TelecomManager.endCall()
 ```
 
-## 13. Open decisions
+## 14. Open decisions
 
 1. **Bonding**: encrypted + pairing button (proposed) vs unencrypted v1.
 2. **Auto-start recording when the display connects**: proposed *off*; keep
@@ -522,7 +556,7 @@ display short press during call -> CMD 0x01 -> TelecomManager.endCall()
 7. **True OFF**: deep sleep + `displayOff()` is implemented; a hardware power
    latch/MOSFET is needed to cut the panel backlight when `BLK` is tied to 3V3.
 
-## 14. Verification plan
+## 15. Verification plan
 
 - nRF Connect: confirm the advertisement carries the service UUID, connect,
   write a 13-byte frame, observe STATUS notify.
@@ -552,7 +586,7 @@ display short press during call -> CMD 0x01 -> TelecomManager.endCall()
   the serial monitor simulates charging and `s` prints the battery/USB
   millivolt diagnostics; `p` probes GPIO 1–7 to see which pins carry dividers.
 
-## 15. Implementation status
+## 16. Implementation status
 
 | Piece | Where | State |
 |---|---|---|

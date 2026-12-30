@@ -26,6 +26,36 @@ class ManeuverClassifierTest {
         val state = ManeuverClassifier.classify("140 m · Turn left onto Erumapetty Rd")!!
         assertEquals(Maneuver.LEFT, state.maneuver)
         assertEquals(140, state.distanceMeters)
+        assertEquals("Erumapetty Rd", state.roadName)
+    }
+
+    @Test
+    fun roadNameFromOnPhrasing() {
+        val state = ManeuverClassifier.classify("80 m · Turn right on Karikath Lane")!!
+        assertEquals(Maneuver.RIGHT, state.maneuver)
+        assertEquals("Karikath Lane", state.roadName)
+    }
+
+    @Test
+    fun roadNameFromStayOnAndRoundabout() {
+        assertEquals(
+            "Main St",
+            ManeuverClassifier.classify("Turn right to stay on Main St")!!.roadName
+        )
+        assertEquals(
+            "X",
+            ManeuverClassifier.classify("At the roundabout, take the 2nd exit onto X")!!.roadName
+        )
+        assertEquals(
+            "NH 66",
+            ManeuverClassifier.classify("Merge onto NH 66")!!.roadName
+        )
+    }
+
+    @Test
+    fun roadNameBlankWhenAbsent() {
+        assertEquals("", ManeuverClassifier.classify("2.8 km · Turn right")!!.roadName)
+        assertEquals("", ManeuverClassifier.classify("Rerouting…")!!.roadName)
     }
 
     @Test

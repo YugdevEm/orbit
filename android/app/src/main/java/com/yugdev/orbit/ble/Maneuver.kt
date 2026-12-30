@@ -48,7 +48,8 @@ data class NavigationState(
     val distanceMeters: Int = UNKNOWN_DISTANCE,
     val etaMinutes: Int = UNKNOWN_ETA,
     val navigating: Boolean = true,
-    val stale: Boolean = false
+    val stale: Boolean = false,
+    val roadName: String = ""
 )
 
 /** STATUS frame decoded from the display (8 bytes). */

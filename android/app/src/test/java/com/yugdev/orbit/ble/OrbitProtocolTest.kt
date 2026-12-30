@@ -44,6 +44,28 @@ class OrbitProtocolTest {
     }
 
     @Test
+    fun roadFrameIsTwentyBytes() {
+        val bytes = OrbitProtocol.encodeRoad("MG Road")
+        assertEquals(20, bytes.size)
+        assertEquals(0x4F, u8(bytes, 0))
+        assertEquals(0x01, u8(bytes, 1))
+        assertEquals(7, u8(bytes, 2))
+        assertEquals("MG Road", String(bytes, 3, 7, Charsets.UTF_8))
+        assertEquals(0, u8(bytes, 10))
+    }
+
+    @Test
+    fun roadFrameTruncatesToSeventeenBytes() {
+        val bytes = OrbitProtocol.encodeRoad("Very Long Road Name Indeed")
+        assertEquals(20, bytes.size)
+        assertEquals(OrbitProtocol.ROAD_LABEL_MAX, u8(bytes, 2))
+        assertEquals("Very Long Road Na", String(bytes, 3, 17, Charsets.UTF_8))
+
+        val empty = OrbitProtocol.encodeRoad("")
+        assertEquals(0, u8(empty, 2))
+    }
+
+    @Test
     fun statusFrameDecodes() {
         val data = byteArrayOf(0x01, 0x00, 0x01, 0x01, 60, 0x34, 0x12, 0x00)
         val status = OrbitProtocol.decodeStatus(data)

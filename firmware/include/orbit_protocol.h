@@ -16,6 +16,7 @@ constexpr char CALL_UUID[] = "4f524249-5400-4f52-4249-540000000004";
 constexpr char CMD_UUID[] = "4f524249-5400-4f52-4249-540000000005";
 constexpr char APP_UUID[] = "4f524249-5400-4f52-4249-540000000006";
 constexpr char TIME_UUID[] = "4f524249-5400-4f52-4249-540000000007";
+constexpr char ROAD_UUID[] = "4f524249-5400-4f52-4249-540000000008";
 
 constexpr uint8_t MAGIC = 0x4F;    // 'O'
 constexpr uint8_t VERSION = 0x01;
@@ -53,6 +54,12 @@ constexpr size_t APP_LEN = 8;
 // current UTC offset. The display ticks the clock locally from this snapshot.
 constexpr size_t TIME_LEN = 8;
 
+// ROAD characteristic (phone -> display): destination road name, fixed 20
+// bytes. Same 20-byte footprint as CALL so no MTU negotiation is needed. An
+// empty label clears the road line.
+constexpr size_t ROAD_LEN = 20;
+constexpr size_t ROAD_LABEL_MAX = 17;
+
 constexpr uint16_t UNKNOWN = 0xFFFF;
 
 struct NavFrame {
@@ -80,6 +87,11 @@ struct AppFrame {
 struct TimeFrame {
     uint32_t epochSeconds;
     int16_t tzOffsetMinutes;
+};
+
+struct RoadFrame {
+    uint8_t labelLen;
+    char label[ROAD_LABEL_MAX + 1];
 };
 
 inline uint16_t readU16Le(const uint8_t* p) {
@@ -132,6 +144,17 @@ inline bool parseTime(const uint8_t* data, size_t len, TimeFrame& out) {
     if (data[0] != MAGIC || data[1] != VERSION) return false;
     out.epochSeconds = readU32Le(data + 2);
     out.tzOffsetMinutes = static_cast<int16_t>(readU16Le(data + 6));
+    return true;
+}
+
+inline bool parseRoad(const uint8_t* data, size_t len, RoadFrame& out) {
+    if (data == nullptr || len != ROAD_LEN) return false;
+    if (data[0] != MAGIC || data[1] != VERSION) return false;
+    const uint8_t labelLen = data[2];
+    if (labelLen > ROAD_LABEL_MAX) return false;
+    out.labelLen = labelLen;
+    if (labelLen > 0) memcpy(out.label, data + 3, labelLen);
+    out.label[labelLen] = '\0';
     return true;
 }
 
