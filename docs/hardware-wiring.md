@@ -1,8 +1,10 @@
 # Orbit hardware wiring
 
-Full net-label schematic: [`orbit-schematic.svg`](orbit-schematic.svg) (open in
-a browser or viewer). Boost/power-bank module wiring (experimental fast-charge
-build): [`orbit-ip5306-wiring.svg`](orbit-ip5306-wiring.svg). This page is the
+Full circuit diagram: [`orbit-circuit-diagram.svg`](orbit-circuit-diagram.svg)
+(open in a browser or viewer). Net-label schematic:
+[`orbit-schematic.svg`](orbit-schematic.svg). Boost/power-bank module wiring
+(experimental fast-charge build):
+[`orbit-ip5306-wiring.svg`](orbit-ip5306-wiring.svg). This page is the
 connection table, bill of materials and the low-battery boot-failure notes that
 go with it.
 

@@ -11,7 +11,7 @@ The name comes from the ring-shaped screen and the waypoint ("orbit") model.
 ```
 android/    Android companion app (Kotlin)
 firmware/   ESP32-S3 firmware (PlatformIO + Arduino)
-docs/       Ride analysis and the BLE contract
+docs/       Hardware wiring, circuit diagrams and the BLE contract
 tools/      Log analyzer
 ```
 
@@ -20,7 +20,7 @@ tools/      Log analyzer
 **Step 1 (logger) is done and proven.** Two screen-off rides showed the ColorOS
 freezer was delaying notifications by minutes; the silent-audio `mediaPlayback`
 foreground service fixed it (median delivery lag 0.13 s, zero heartbeat gaps
->10 s on the post-fix ride). See `docs/ride-analysis-20261206-1809.md`.
+>10 s on the post-fix ride).
 
 **Steps 2-5 (BLE link + render) are implemented.** The app scans for the ESP32
 by service UUID, connects as a GATT client, classifies the maneuver on the
@@ -48,6 +48,7 @@ Bench hardware status:
   On the stock BAT60B path set `ORBIT_LOW_BATTERY_MV=3700` and use a 3.7–4.2 V
   gauge curve; the boost-plus-Schottky fix (MT3608/SX1308 or the IP5306
   power-bank module) is detailed in [docs/hardware-wiring.md](docs/hardware-wiring.md),
+  the full circuit diagram [docs/orbit-circuit-diagram.svg](docs/orbit-circuit-diagram.svg),
   the stock schematic [docs/orbit-schematic.svg](docs/orbit-schematic.svg), and
   the module wiring [docs/orbit-ip5306-wiring.svg](docs/orbit-ip5306-wiring.svg).
 

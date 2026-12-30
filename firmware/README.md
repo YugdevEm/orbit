@@ -28,7 +28,9 @@ still mirrors every frame, so a panel problem is never a blind spot.
 The wire contract lives in [`../docs/ble-protocol.md`](../docs/ble-protocol.md)
 and is mirrored in [`include/orbit_protocol.h`](include/orbit_protocol.h) and
 `android/.../ble/OrbitProtocol.kt`. The full circuit diagram is
-[`../docs/orbit-schematic.svg`](../docs/orbit-schematic.svg) with connection
+[`../docs/orbit-circuit-diagram.svg`](../docs/orbit-circuit-diagram.svg) with
+the net-label schematic
+[`../docs/orbit-schematic.svg`](../docs/orbit-schematic.svg) and connection
 tables and low-battery notes in
 [`../docs/hardware-wiring.md`](../docs/hardware-wiring.md).
 
