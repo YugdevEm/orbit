@@ -1,0 +1,130 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1360" height="980" viewBox="0 0 1360 980" font-family="Menlo, Consolas, monospace">
+  <rect width="1360" height="980" fill="#ffffff"/>
+  <text x="24" y="32" font-size="20" font-weight="bold" fill="#111">Orbit + Electronic Spices power-bank module — full wiring (experimental fast charge)</text>
+  <text x="24" y="56" font-size="12.5" fill="#b00020">WARNING: module charger is fixed ~0.8–2.1 A. KP 682030 500 mAh safe charge is ~0.5 A (1C). High risk of cell damage/fire.</text>
+  <text x="24" y="74" font-size="12.5" fill="#b00020">Charge only attended, on a fireproof surface, and stop immediately if the cell gets hot or swells.</text>
+
+  <!-- Battery -->
+  <rect x="40" y="130" width="240" height="150" rx="8" fill="#fff4e6" stroke="#c66a00" stroke-width="2"/>
+  <text x="56" y="158" font-size="15" font-weight="bold" fill="#7a3d00">KP 682030</text>
+  <text x="56" y="180" font-size="13" fill="#7a3d00">500 mAh 1S LiPo</text>
+  <text x="56" y="202" font-size="12" fill="#7a3d00">3.0–4.2 V</text>
+  <text x="56" y="226" font-size="11" fill="#7a3d00">protected cell preferred</text>
+  <circle cx="270" cy="180" r="4" fill="#b00020"/>
+  <text x="206" y="174" font-size="13" fill="#b00020">BATT +</text>
+  <circle cx="270" cy="260" r="4" fill="#111"/>
+  <text x="206" y="254" font-size="13" fill="#111">BATT −</text>
+
+  <!-- Module -->
+  <rect x="480" y="130" width="360" height="260" rx="8" fill="#eef4ff" stroke="#1d4ed8" stroke-width="2"/>
+  <text x="498" y="158" font-size="15" font-weight="bold" fill="#1e3a8a">Electronic Spices power-bank PCB</text>
+  <text x="498" y="178" font-size="12" fill="#1e3a8a">IP5306/T6845-class: Type-C charger + 5 V boost</text>
+  <text x="498" y="198" font-size="11" fill="#475569">charge current is fixed by the module (no trim pad)</text>
+  <!-- Battery pads -->
+  <circle cx="480" cy="180" r="4" fill="#b00020"/>
+  <text x="498" y="186" font-size="13" fill="#b00020">B+</text>
+  <circle cx="480" cy="260" r="4" fill="#111"/>
+  <text x="498" y="266" font-size="13" fill="#111">B−</text>
+  <!-- Output pads -->
+  <circle cx="840" cy="220" r="4" fill="#b00020"/>
+  <text x="768" y="214" font-size="13" fill="#b00020">5V +</text>
+  <circle cx="840" cy="320" r="4" fill="#111"/>
+  <text x="768" y="314" font-size="13" fill="#111">5V −</text>
+  <!-- Type-C input -->
+  <rect x="610" y="112" width="100" height="32" rx="14" fill="#dbeafe" stroke="#1d4ed8"/>
+  <text x="624" y="133" font-size="12" fill="#1e3a8a">Type-C IN</text>
+  <!-- Key -->
+  <text x="498" y="368" font-size="11" fill="#334155">K pads → optional momentary button → GND (output on/off)</text>
+  <!-- VBUS tap note -->
+  <text x="620" y="340" font-size="11" fill="#c2410c">VBUS tap for GPIO4 (see right box)</text>
+
+  <!-- Charger input source -->
+  <rect x="930" y="105" width="360" height="105" rx="8" fill="#f1f5f9" stroke="#475569" stroke-width="1.5"/>
+  <text x="946" y="130" font-size="13" font-weight="bold" fill="#334155">USB-C 5 V supply → module Type-C</text>
+  <text x="946" y="150" font-size="11" fill="#334155">This is the only charger input; plugging it in</text>
+  <text x="946" y="166" font-size="11" fill="#334155">turns on the module's fixed high-current charge.</text>
+  <text x="946" y="184" font-size="11" fill="#b00020">Do not also connect Orbit USB-C while charging.</text>
+  <path d="M930 150 H880 V86 H660 V112" fill="none" stroke="#475569" stroke-width="2"/>
+  <path d="M660 102 L660 112 L666 104" fill="none" stroke="#475569" stroke-width="2"/>
+
+  <!-- Module output to Orbit 5V and GND -->
+  <path d="M840 220 H885 V560 H840" fill="none" stroke="#b00020" stroke-width="3"/>
+  <polygon points="885,210 885,230 908,220" fill="#111"/>
+  <line x1="908" y1="208" x2="908" y2="232" stroke="#111" stroke-width="3"/>
+  <text x="892" y="198" font-size="12" fill="#111">SS34</text>
+  <path d="M840 320 H930 V650 H840" fill="none" stroke="#111" stroke-width="3"/>
+  <text x="935" y="470" font-size="11" fill="#111">GND</text>
+
+  <!-- Cell to module direct wires -->
+  <path d="M270 180 H385 V180 H480" fill="none" stroke="#b00020" stroke-width="3"/>
+  <path d="M270 260 H385 V260 H480" fill="none" stroke="#111" stroke-width="3"/>
+
+  <!-- Orbit board -->
+  <rect x="420" y="455" width="420" height="285" rx="8" fill="#f0fdf4" stroke="#15803d" stroke-width="2"/>
+  <text x="438" y="482" font-size="15" font-weight="bold" fill="#14532d">Orbit ESP32-S3 SuperMini board</text>
+  <text x="438" y="502" font-size="11.5" fill="#14532d">BAT60B REMOVED / lifted (no cell→5V bypass)</text>
+  <text x="438" y="519" font-size="11.5" fill="#14532d">TP4054 REMOVED or BAT pin lifted (only module charges)</text>
+  <!-- board pins -->
+  <text x="436" y="548" font-size="11.5" fill="#14532d">BATTERY+ (sense only)</text>
+  <text x="436" y="568" font-size="11.5" fill="#14532d">BATTERY− / GND</text>
+  <text x="436" y="592" font-size="11.5" fill="#7e22ce">GPIO2  ← battery divider</text>
+  <text x="436" y="614" font-size="11.5" fill="#c2410c">GPIO4  ← charge-sense divider</text>
+  <text x="436" y="642" font-size="11.5" fill="#164e63">Display: SCL12 SDA11 CS10 DC9 RST8</text>
+  <text x="436" y="662" font-size="11.5" fill="#164e63">Display VCC→3V3 GND→GND BLK→3V3</text>
+  <text x="436" y="686" font-size="11.5" fill="#164e63">Button GPIO5 → GND · status LED GPIO48</text>
+  <text x="436" y="708" font-size="11.5" fill="#164e63">Native USB-C GPIO19/20 (flash/data only)</text>
+  <text x="436" y="730" font-size="11.5" fill="#14532d">Right pins: 5V (after diode) and GND</text>
+
+  <!-- Board 5V/GND terminals -->
+  <circle cx="840" cy="560" r="4" fill="#b00020"/>
+  <text x="778" y="554" font-size="13" fill="#b00020">5V pin</text>
+  <circle cx="840" cy="650" r="4" fill="#111"/>
+  <text x="774" y="644" font-size="13" fill="#111">GND</text>
+
+  <!-- Battery sense divider -->
+  <rect x="40" y="430" width="340" height="180" rx="8" fill="#faf5ff" stroke="#7e22ce" stroke-width="1.5"/>
+  <text x="56" y="456" font-size="14" font-weight="bold" fill="#581c87">Battery sense (existing)</text>
+  <text x="56" y="482" font-size="12" fill="#581c87">BATTERY+ ─ R1 10 kΩ ─┬─ GPIO2</text>
+  <text x="56" y="502" font-size="12" fill="#581c87">                      ├─ R2 10 kΩ ─ GND</text>
+  <text x="56" y="522" font-size="12" fill="#581c87">                      └─ C1 100 nF ─ GND</text>
+  <text x="56" y="548" font-size="11" fill="#581c87">Top of divider must come from cell +,</text>
+  <text x="56" y="564" font-size="11" fill="#581c87">NOT module 5V (always 5 V with boost).</text>
+  <text x="56" y="590" font-size="11" fill="#581c87">Connect BATT+ net here.</text>
+  <!-- net connectors -->
+  <circle cx="380" cy="480" r="3" fill="#b00020"/>
+  <text x="300" y="474" font-size="11" fill="#b00020">BATT+ net</text>
+
+  <!-- Charge sense divider -->
+  <rect x="930" y="465" width="390" height="205" rx="8" fill="#fff7ed" stroke="#c2410c" stroke-width="1.5"/>
+  <text x="946" y="491" font-size="14" font-weight="bold" fill="#7c2d12">Charge indication → GPIO4</text>
+  <text x="946" y="516" font-size="12" fill="#7c2d12">Tap module Type-C VBUS (5 V only when</text>
+  <text x="946" y="534" font-size="12" fill="#7c2d12">charging cable is plugged in; 0 V on battery).</text>
+  <text x="946" y="560" font-size="12" fill="#7c2d12">VBUS ─ R3 4.7 kΩ ─┬─ GPIO4</text>
+  <text x="946" y="580" font-size="12" fill="#7c2d12">                  ├─ R4 7.5 kΩ ─ GND</text>
+  <text x="946" y="600" font-size="12" fill="#7c2d12">                  └─ C4 100 nF ─ GND</text>
+  <text x="946" y="626" font-size="11" fill="#7c2d12">Shows "charging" as soon as the cable is plugged;</text>
+  <text x="946" y="642" font-size="11" fill="#7c2d12">this also enables the low-battery no-shutdown logic.</text>
+  <text x="946" y="658" font-size="11" fill="#b00020">Never tap the board 5V pin: it is always 5 V on boost.</text>
+
+  <!-- Display/detail box -->
+  <rect x="930" y="235" width="390" height="205" rx="8" fill="#ecfeff" stroke="#0e7490" stroke-width="1.5"/>
+  <text x="946" y="261" font-size="14" font-weight="bold" fill="#164e63">GC9A01 display (existing)</text>
+  <text x="946" y="284" font-size="12" fill="#164e63">VCC → 3V3, GND → GND</text>
+  <text x="946" y="304" font-size="12" fill="#164e63">SCL → GPIO12, SDA → GPIO11</text>
+  <text x="946" y="324" font-size="12" fill="#164e63">CS → GPIO10, DC → GPIO9, RST → GPIO8</text>
+  <text x="946" y="344" font-size="12" fill="#164e63">BLK → 3V3 (backlight always on)</text>
+  <text x="946" y="370" font-size="11" fill="#164e63">Charging UI already in firmware: full-screen</text>
+  <text x="946" y="386" font-size="11" fill="#164e63">charging animation + ring sparkles + STATUS bit 2.</text>
+  <text x="946" y="408" font-size="11" fill="#164e63">Test without wiring: send 'g' in serial monitor.</text>
+
+  <!-- Notes -->
+  <rect x="40" y="770" width="1280" height="180" rx="8" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>
+  <text x="56" y="794" font-size="14" font-weight="bold" fill="#0f172a">Assembly / firmware notes</text>
+  <text x="56" y="816" font-size="12" fill="#0f172a">1. Verify module pads with a multimeter: B+ / B− = cell; 5V+ / 5V− = output; confirm B− and 5V− are common ground.</text>
+  <text x="56" y="836" font-size="12" fill="#0f172a">2. Measure module 5V output ≈ 5.0 V before connecting Orbit. After SS34 diode, Orbit 5V pin ≈ 4.7 V.</text>
+  <text x="56" y="856" font-size="12" fill="#0f172a">3. Keep the cell+ wire to Orbit BATTERY+ for voltage sense after removing BAT60B / isolating TP4054.</text>
+  <text x="56" y="876" font-size="12" fill="#0f172a">4. Firmware for boost path: ORBIT_LOW_BATTERY_MV=3200; battery gauge CURVE 3.2–4.2 V (3.2 V = 0 %, 4.2 V = 100 %);</text>
+  <text x="56" y="896" font-size="12" fill="#0f172a">   ORBIT_CHARGE_SENSE_PIN=4 and ORBIT_CHARGE_SENSE_MV=2550 as shown above (no code change for VBUS sensing).</text>
+  <text x="56" y="916" font-size="12" fill="#0f172a">5. Module low-load auto-off: output can cut after ~30 s below ~45 mA. Press K to restore output. Do not use both chargers together.</text>
+  <text x="56" y="936" font-size="12" fill="#b00020">6. Verify cell temperature during the first fast charge; 0.8–2.1 A is far above the 500 mAh cell's rated rate.</text>
+</svg>

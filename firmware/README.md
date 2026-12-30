@@ -1,6 +1,6 @@
 # Orbit firmware
 
-ESP32-S3 SuperMini firmware for the handlebar display. Firmware `0.2.0` covers
+ESP32-S3 SuperMini firmware for the handlebar display. Firmware `0.2.2` covers
 **step 3** (blink, BLE advertising, connect with nRF Connect), **step 4**
 (GC9A01 render of the maneuver), **step 5** (NAV write characteristic + STATUS
 notify), app-state screens (`APP` recording/journey flags), calls (CALL overlay
@@ -9,10 +9,17 @@ scaled amber maneuver glyphs, the always-on battery badge, the ORBIT boot
 animation, typed status screens, glyph morphing, the double-press 12-hour local
 clock synced by `TIME`, battery percent in `STATUS` (with the 10 kΩ/10 kΩ
 battery divider wired), and the full-screen charging animation with flowing
-ring sparkles (when the USB sense divider is wired). `0.2.0` adds battery-life
-tuning (80 MHz CPU, 20 MHz panel SPI, -12 dBm BLE TX, slow advertising,
-requested 100–200 ms connection interval), a clean low-battery shutdown at
-~3.70 V, and a gauge mapped to the usable 3.7–4.2 V cell range. The serial log
+ring sparkles (when the charger VBUS sense divider is wired). `0.2.0` adds
+battery-life tuning (80 MHz CPU, 20 MHz panel SPI, -12 dBm BLE TX, slow
+advertising, requested 100–200 ms connection interval). `0.2.1` configures the
+boosted 5 V supply path used with the IP5306 power-bank module: low-battery
+shutdown at 3.2 V, gauge mapped to 3.2–4.2 V, and charging sense taken from the
+module/charger Type-C VBUS rather than the boosted 5 V rail. `0.2.2` spells out
+the navigation instruction above the distance (`TURN LEFT` / `IN 200 M`,
+`KEEP RIGHT` / `IN 500 M`, `GO STRAIGHT` / `FOR 2.8 KM`) and hides the
+distance row on status-only screens (`ARRIVED`, `REROUTING`, `OFF ROUTE`). On the stock
+BAT60B + LDO path, set `-DORBIT_LOW_BATTERY_MV=3700` and use a 3.7–4.2 V gauge
+curve. The serial log
 still mirrors every frame, so a panel problem is never a blind spot.
 
 The wire contract lives in [`../docs/ble-protocol.md`](../docs/ble-protocol.md)
@@ -29,9 +36,14 @@ tables and low-battery notes in
 - Advertises as `Orbit-XXXX` (last two bytes of the BLE MAC) with the Orbit
   128-bit service UUID in the advertising packet.
 - Accepts a 13-byte NAV write, prints the decoded frame over USB serial, and
-  draws the maneuver on the GC9A01 (amber glyph scaled to 78%, direction label,
-  turn distance, and ETA on separate lines). ETA below 60 min stays
-  `ETA 45 MIN`; 60 min or more uses combined `ETA 1HR 40M`.
+  draws the maneuver on the GC9A01 (amber glyph scaled to 78%, instruction
+  label, turn distance, and ETA on separate lines). The label and distance read
+  together as one phrase: `TURN LEFT` / `IN 200 M`, `GO STRAIGHT` /
+  `FOR 2.8 KM`, `TAKE 1ST EXIT` / `IN 80 M`. The smaller `IN` or `FOR` sits on
+  the distance line, baseline-aligned with the large distance text. Straight
+  stretches use `FOR`; turns and arrival use `IN`. If the phone sends no
+  distance, the preposition is omitted. ETA below 60 min stays `ETA 45 MIN`;
+  60 min or more uses combined `ETA 1HR 40M`.
 - Draws the outer ring as a battery gauge on every screen: starts at 12 o'clock
   and fills clockwise to the measured percentage, leaving the black gap for the
   remainder (100% closes the circle). Green above 70%, orange 25–70%, red below
@@ -79,12 +91,14 @@ tables and low-battery notes in
   sense divider and the battery reading is valid) and bit3 when a valid reading
   is <= 15%.
 - **Low-battery shutdown:** at boot and in the main loop, a valid battery
-  reading at or below `ORBIT_LOW_BATTERY_MV` (3700 mV) while not charging shows
-  `LOW BATTERY / CHARGE ME` for 2 s, clears the panel and enters deep sleep
-  (long-press the button to wake). This is the voltage where the stock
-  BAT60B + LDO path browns out, so the device shuts down cleanly instead of
-  reset-looping on the boot splash. The boot check finishes one ADC window
-  before initialising the panel/BLE; a low cell skips the splash entirely.
+  reading at or below `ORBIT_LOW_BATTERY_MV` (default **3200 mV** for the
+  boosted 5 V path; use 3700 mV on the stock BAT60B + LDO path) while not
+  charging shows `LOW BATTERY / CHARGE ME` for 2 s, clears the panel and enters
+  deep sleep (long-press the button to wake). On the boosted path the module
+  handles the cell down to ~3.0 V; on the stock path the cell is almost empty
+  around 3.7 V, so the device shuts down cleanly instead of reset-looping on
+  the boot splash. The boot check finishes one ADC window before initialising
+  the panel/BLE; a low cell skips the splash entirely.
 - **Power tuning:** CPU 80 MHz, panel SPI 20 MHz, BLE TX -12 dBm, advertising
   500–1000 ms while idle, and a requested 100–200 ms connection interval with
   latency 1 and 8 s supervision timeout. The connection interval is a
@@ -194,7 +208,7 @@ the phone and reconnect.
    ```
 
 5. Subscribe to `STATUS` (`...0002`). It notifies `01 00 02 01 FF 01 00 00`
-   (protocol 1, firmware 0.2.0, ready, battery unknown, last seq 1). With a
+   (protocol 1, firmware 0.2, ready, battery unknown, last seq 1). With a
    valid battery divider reading, byte 4 is `00`..`64` (0–100%) instead of
    `FF`, byte 3 sets `0x08` when the reading is <= 15%, and sets `0x04` while
    the USB sense divider reports charging.
@@ -217,12 +231,15 @@ the phone and reconnect.
 
 You do not need a navigation session to review the glyphs:
 
-- `n` + Enter draws the next maneuver icon (`STRAIGHT`, `LEFT`, `RIGHT`,
-  `SLIGHT LEFT`, `SLIGHT RIGHT`, `SHARP LEFT`, `SHARP RIGHT`, `U-TURN`,
-  `U-TURN LEFT`, `U-TURN RIGHT`, `ROUNDABOUT 1..3`, `ROUNDABOUT`, `MERGE`,
-  `KEEP LEFT`, `KEEP RIGHT`, `ON RAMP`, `EXIT`, `ARRIVED`, `REROUTING`,
-  `OFF ROUTE`, `STARTING`, `DESTINATION`). The serial log names the code and
-  text.
+- `n` + Enter draws the next maneuver icon (`GO STRAIGHT`, `TURN LEFT`,
+  `TURN RIGHT`, `BEAR LEFT`, `BEAR RIGHT`, `SHARP LEFT`, `SHARP RIGHT`,
+  `MAKE A U-TURN`, `U-TURN LEFT`, `U-TURN RIGHT`, `TAKE 1ST/2ND/3RD EXIT`,
+  `TAKE ROUNDABOUT`, `MERGE`, `KEEP LEFT`, `KEEP RIGHT`, `TAKE RAMP`,
+  `TAKE EXIT`, `ARRIVED`, `REROUTING`, `OFF ROUTE`, `STARTING NAV`,
+  `DESTINATION`). Distance-bearing instructions show `IN 250 M`, except
+  straight-ahead which shows `FOR 250 M`; status-only screens omit the
+  distance.
+  The serial log names the protocol code and canonical maneuver text.
 - `q` + Enter stops previewing and returns the panel to live frames.
 
 How they are drawn (`src/display.cpp`):
@@ -253,7 +270,7 @@ traffic and both defaults flip.
 ## Serial log
 
 ```
-Orbit display firmware 0.2.0 (CPU 80 MHz)
+Orbit display firmware 0.2.2 (CPU 80 MHz)
 [bat] ADC GPIO2, divider 2.00:1 (max 6.60 V at battery)
 [bat] charge sense GPIO4, threshold 2550 mV
 [lcd] GC9A01 ready (SCLK 12, MOSI 11, CS 10, DC 9, RST 8)
@@ -326,12 +343,11 @@ Add one externally:
   samples and could make the percentage glide downward like a countdown.
 - The divider draws about 0.21 mA at 4.2 V (negligible against a 500 mAh cell)
   and scales 4.2 V to 2.1 V, inside the ESP32-S3 ADC range with `ADC_11db`.
-- Percentage follows the **usable** 1S discharge curve for this board
-  (4.2 V = 100%, 3.7 V = 0%), not a generic 3.0 V floor: the BAT60B + LDO path
-  stops working around 3.7 V, so the old generic curve reported ~50% at the
-  point where the device died. The capacity sets runtime, not state-of-charge
-  percentage. Percentage is only as accurate as the cell curve and divider;
-  treat it as an estimate.
+- Percentage follows the **usable** 1S discharge curve for the configured
+  power path (4.2 V = 100%, 3.2 V = 0% for the boosted 5 V build; use
+  4.2 V = 100%, 3.7 V = 0% for the stock BAT60B + LDO path). The capacity sets
+  runtime, not state-of-charge percentage. Percentage is only as accurate as
+  the cell curve and divider; treat it as an estimate.
 - For the KP 682030 3.7 V 500 mAh Li-Po cell, 1C is 500 mA and 0.5C is 250 mA
   (roughly 1 h and 2 h to charge from empty, ignoring CV taper). Keep the
   charger at or below 1C.
@@ -351,20 +367,26 @@ Add one externally:
 
 ### Charging / USB-present sense (GPIO 4)
 
-The board's `5V` pin is at USB 5 V when USB is plugged in and at roughly the
-cell voltage minus the BAT60 diode drop (~3.5–4.0 V) when running on battery
-only. It cannot distinguish those levels, and it also must not be connected
-directly to a 3.3 V GPIO. Add an external divider:
+Charging is detected from the charger’s 5 V input, not from the Orbit board’s
+`5V` pin. With the IP5306/boost module installed, the board `5V` pin is ~5 V
+even on battery, so sensing it would report charging permanently and disable
+low-battery shutdown. On the stock board the `5V` pin sits at cell voltage
+minus the BAT60 diode drop (~3.5–4.0 V) on battery and 5 V on USB; that old
+arrangement also works only without a boost.
 
-- `5V` pin → **4.7 kΩ** → **GPIO 4** → **7.5 kΩ** → `GND`
+Tap the module Type-C VBUS (or external TP4056 input 5 V) through:
+
+- Charger VBUS → **4.7 kΩ** → **GPIO 4** → **7.5 kΩ** → `GND`
+- Add 100 nF from GPIO 4 to `GND` to reject charger/switching noise.
 - The firmware enables GPIO 4's internal pull-down, so an unwired pin reads 0 V
-  instead of floating. With the divider fitted it reads ~2.9 V on USB 5 V and
-  ~2.3 V from a battery-only supply. The threshold is 2550 mV with 50 mV of
-  hysteresis (`ORBIT_CHARGE_SENSE_PIN=4`, `ORBIT_CHARGE_SENSE_MV=2550` in
-  `platformio.ini`). Disable with `-DORBIT_CHARGE_SENSE_PIN=-1`.
-- Do not connect `5V` directly to GPIO 4; the ESP32-S3 pin is 3.3 V only.
-- The divider draws ~0.4 mA on USB, ~0.3 mA on battery; choose higher resistor
-  values only if you accept a smaller threshold margin.
+  instead of floating. With the divider fitted it reads ~3.0 V when the
+  charging cable is plugged in and 0 V on battery. The threshold is 2550 mV
+  with 50 mV of hysteresis (`ORBIT_CHARGE_SENSE_PIN=4`,
+  `ORBIT_CHARGE_SENSE_MV=2550` in `platformio.ini`). Disable with
+  `-DORBIT_CHARGE_SENSE_PIN=-1`.
+- Never connect VBUS directly to GPIO 4; the ESP32-S3 pin is 3.3 V only.
+- The divider draws ~0.4 mA while charging; choose higher resistor values only
+  if you accept a smaller threshold margin.
 - On the tested SuperMini, GPIO 3 was not connected to VBUS (it floated near
   0 V with USB plugged in), so do not assume an onboard VBUS divider exists.
 - If USB is plugged in and `s` shows `usb` near 0 mV (and `p` shows
@@ -418,17 +440,17 @@ boost, so the `5V` rail is Vcell − BAT60B drop and the ME6217C33 LDO is in
 dropout. Display/BLE current spikes sag 3V3 into a reset loop. Measure the cell
 at `BATTERY+`, the `5V` pin and the `3V3` pin while it fails; if `3V3` drops
 below ~3.1–3.2 V, charge the cell (treat ~3.7 V as the floor) or add bulk
-capacitance. Firmware `0.2.0` lowers the peak loads and shuts down cleanly at
-≤ 3.70 V with `LOW BATTERY / CHARGE ME` instead of reset-looping; if it still
-freezes on `O`, the cell sagged below the threshold before the first ADC
-window finished (or the battery divider is unwired/reading invalid, so
-shutdown cannot trigger). Note that the shutdown check only skips while the
-GPIO 4 USB-sense divider reports charging; with GPIO 4 unwired, plugging USB
-into a low cell will still shut down after 2 s and rely on the onboard
-charger, or use the external TP4056 with the board switched off. The budget
-fix is an MT3608/SX1308 boost set to ~5.2 V through a Schottky into the 5V pin
-(₹50–80); a 1S buck-boost is better if budget allows.
-Details and fixes: `../docs/hardware-wiring.md`.
+capacitance. Firmware `0.2.1` lowers the peak loads and, on the boosted 5 V
+path, shuts down cleanly at ≤ 3.20 V with `LOW BATTERY / CHARGE ME` instead of
+reset-looping; on the stock BAT60B + LDO path set `ORBIT_LOW_BATTERY_MV=3700`
+to shut down at ≤ 3.70 V. If it still freezes on `O`, the cell sagged below
+the threshold before the first ADC window finished (or the battery
+divider/boost output is invalid, so shutdown cannot trigger). Note that the
+shutdown check only skips while the GPIO 4 charge-sense divider reports
+charging; with GPIO 4 unwired, plugging USB into a low cell will still shut
+down after 2 s. The boost must supply the board `5V` pin through a Schottky
+diode (see `../docs/orbit-ip5306-wiring.svg`); a 1S buck-boost to 3.3 V is
+better if budget allows. Details and fixes: `../docs/hardware-wiring.md`.
 
 ### "Backlight is on but the screen is blank"
 
@@ -450,15 +472,15 @@ If a 0.1.2+ build still shows nothing:
 
 1. Hardware: the 10k/10k battery divider on GPIO 2 with 100 nF is verified
    (~4.00 V / 80% stable, pin spread 0–2 mV, including while USB is plugged).
-   Still to do: wire and verify the 4.7k/7.5k USB-present divider from `5V` to
-   GPIO 4 — currently GPIO 4 reads 0 mV on USB, so charging stays undetected.
-   Then verify the charging animation/sparkles and STATUS bits with a
-   multimeter.
+   Still to do: wire and verify the 4.7k/7.5k charge-sense divider from the
+   module/charger Type-C VBUS to GPIO 4 — do not tap the boosted 5 V rail.
+   Then verify the charging animation/sparkles and STATUS bits.
 2. Confirm whether the SuperMini's USB-C charger is safe for the 500 mAh
    KP 682030 Li-Po and measure its charge current (check the `BOOST` jumper
    choice).
 3. Ride test: confirm the arrow/distance track real Maps maneuvers, the scaled
-   amber glyph clears the direction label, and long ETA shows `ETA 1HR 40M`.
+   amber glyph clears the instruction label (`TURN LEFT` / `IN 200 M`,
+   `GO STRAIGHT` / `FOR 2.8 KM`), and long ETA shows `ETA 1HR 40M`.
 4. Real-call test: verify the caller label on the OnePlus CPH2723 and that the
    app's `ANSWER_PHONE_CALLS` permission allows `TelecomManager.endCall()`.
 5. Wire the button and decide whether to add a panel power latch for true OFF

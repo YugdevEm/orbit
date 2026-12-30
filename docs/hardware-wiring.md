@@ -1,8 +1,10 @@
 # Orbit hardware wiring
 
 Full net-label schematic: [`orbit-schematic.svg`](orbit-schematic.svg) (open in
-a browser or viewer). This page is the connection table, bill of materials and
-the low-battery boot-failure notes that go with it.
+a browser or viewer). Boost/power-bank module wiring (experimental fast-charge
+build): [`orbit-ip5306-wiring.svg`](orbit-ip5306-wiring.svg). This page is the
+connection table, bill of materials and the low-battery boot-failure notes that
+go with it.
 
 Board: **ESP32-S3 SuperMini** (ESP32-S3FH4R2, 4 MB flash, no PSRAM, native USB,
 ME6217C33 3.3 V LDO, TP4054 charger, BAT60B Schottky from `BATTERY+` to the
@@ -43,10 +45,18 @@ and the firmware rejects the reading (`spread > 120 mV`).
 | `5V` header pin | 4.7 kΩ (R3) | node `USB_SENSE` → GPIO 4 |
 | node `USB_SENSE` | 7.5 kΩ (R4) | GND |
 
-Internal pull-down is enabled on GPIO 4. On USB 5 V the node is ~2.9 V; on
-battery the `5V` rail is Vcell − ~0.3 V, giving ~2.3 V. Firmware threshold:
-2550 mV with 50 mV hysteresis. **Status on the bench: not wired yet** — GPIO 4
-reads ~0 mV with USB plugged, so charging is not detected.
+Internal pull-down is enabled on GPIO 4. Firmware threshold: 2550 mV with
+50 mV hysteresis. **Status on the bench: not wired yet** — GPIO 4 reads ~0 mV
+with USB plugged, so charging is not detected.
+
+**With a boost on the `5V` pin, do not sense that pin** — it stays ~5 V on
+battery and firmware would report charging permanently (also disabling
+low-battery shutdown). Instead tap the charger input VBUS (IP5306 module
+Type-C VBUS or external TP4056 input 5 V) through the same 4.7 kΩ / 7.5 kΩ
+divider to GPIO 4; see [`orbit-ip5306-wiring.svg`](orbit-ip5306-wiring.svg).
+Firmware `v0.2.1` expects this wiring and sets the low-battery cutoff to
+3200 mV with a 3.2–4.2 V gauge for the boosted path. On the stock path use
+`ORBIT_LOW_BATTERY_MV=3700` and a 3.7–4.2 V gauge curve.
 
 ### Button (GPIO 5)
 
@@ -136,10 +146,10 @@ Confirm with a multimeter, not just the ADC:
 
 Practical workaround and fixes:
 
-- Treat ~3.7 V as the usable floor for now (the old generic 1S curve called
-  3.7 V ≈ 50%, but the board will not run reliably there; firmware 0.2.0 maps
-  3.7 V = 0% and shuts down cleanly at ≤ 3.70 V); charge before riding below
-  that.
+- On the stock path, treat ~3.7 V as the usable floor. Firmware `0.2.1`
+  defaults to the boosted 5 V path (shutdown at ≤ 3.20 V, gauge 3.2–4.2 V). If
+  still running the stock BAT60B + LDO path, set `ORBIT_LOW_BATTERY_MV=3700`
+  and use the 3.7–4.2 V gauge instead.
 - Add 100–470 µF of bulk capacitance near `3V3`/GND to ride out current spikes.
 - Use a protected cell; never let the board run the cell below ~3.5 V.
 
@@ -233,9 +243,10 @@ Cheaper ways to add screen-on time without changing the converter:
   firmware-accessible saving (~25–30 min for ₹0, plus more at lower duty).
   Wiring `BLK` to a free GPIO (1, 3, 6 or 7) is required; firmware support can
   be added once that mod is done.
-- **Firmware 0.2.0 power tuning (free):** 80 MHz CPU, 20 MHz panel SPI,
+- **Firmware 0.2.1 power tuning (free):** 80 MHz CPU, 20 MHz panel SPI,
   -12 dBm BLE TX, 500–1000 ms advertising, requested 100–200 ms connection
-  interval, graceful shutdown at 3.70 V and a gauge mapped to 3.7–4.2 V. This
+  interval, graceful low-battery shutdown and gauge mapped to the configured
+  3.2–4.2 V (boost) or 3.7–4.2 V (stock) path. This
   lowers average/peak current (rough ballpark 10–20%, more while idle/disconnected)
   but cannot halve a panel+backlight-dominated load; expect roughly 1 h 10 –
   1 h 15 on the stock path — verify with a meter. The Android app's

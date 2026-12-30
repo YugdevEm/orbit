@@ -67,12 +67,12 @@
 #endif
 
 #ifndef ORBIT_LOW_BATTERY_MV
-#define ORBIT_LOW_BATTERY_MV 3700
+#define ORBIT_LOW_BATTERY_MV 3200
 #endif
 
 namespace {
 
-constexpr char FIRMWARE_VERSION[] = "0.2.0";
+constexpr char FIRMWARE_VERSION[] = "0.2.2";
 constexpr uint8_t FW_MAJOR = 0;
 constexpr uint8_t FW_MINOR = 2;
 
@@ -96,7 +96,8 @@ constexpr BLEConnParams LOW_POWER_CONN_PARAMS{
 constexpr uint32_t CONN_PARAM_REQUEST_DELAY_MS = 2000;
 constexpr uint32_t CONN_PARAM_RETRY_MS = 2000;
 
-// The stock BAT60B + ME6217C33 path browns out around this voltage.
+// Shutdown threshold for the cell. 3.2 V suits the boosted 5 V path; the
+// stock BAT60B + LDO path needs ~3.7 V (configured in platformio.ini).
 constexpr uint16_t LOW_BATTERY_MV = ORBIT_LOW_BATTERY_MV;
 
 // Matches the renderer's 8 s threshold; heartbeats arrive every 5 s.

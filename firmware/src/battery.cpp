@@ -10,11 +10,11 @@
 #define ORBIT_BATTERY_DIVIDER 2.0f
 #endif
 
-// USB/charger presence sense. Feed the board's 5V pin through a 4.7 kΩ /
-// 7.5 kΩ divider into GPIO4 (the internal pull-down is enabled, so an
-// unwired pin reads 0). USB 5 V reads ~2.9 V; on battery the 5V pin sits at
-// roughly the cell voltage minus the BAT60 diode drop, reading ~2.3 V. The
-// threshold sits between those levels. Set the pin to -1 to disable.
+// Charging/USB presence sense. Feed the charger input VBUS (power-bank
+// module Type-C VBUS or external TP4056 input 5V) through a 4.7 kΩ / 7.5 kΩ
+// divider into GPIO4 (the internal pull-down keeps an unwired pin at 0).
+// 5 V reads ~3.0 V; with a boost on the board 5V pin, do NOT sense that pin
+// because it stays near 5 V on battery. Set the pin to -1 to disable.
 #ifndef ORBIT_CHARGE_SENSE_PIN
 #define ORBIT_CHARGE_SENSE_PIN 4
 #endif
@@ -55,14 +55,15 @@ struct Point {
     uint8_t pct;
 };
 
-// Usable 1S discharge curve for this board. The BAT60B + ME6217C33 path starts
-// dropping out around 3.7 V, so 4.2 V = 100% and 3.7 V = 0% (the firmware also
-// shuts down at ~3.7 V). A generic 3.0 V floor made the gauge report 50% at
-// the voltage where the device actually died.
+// Usable 1S discharge curve for the boosted 5 V path. The IP5306/boost module
+// keeps the LDO supplied down to ~3.0 V, so the firmware shuts down at 3.2 V
+// and the gauge maps 4.2 V = 100% and 3.2 V = 0%. On the stock BAT60B + LDO
+// path the device dies around 3.7 V, so set ORBIT_LOW_BATTERY_MV=3700 and map
+// the bottom of the curve back to 3.7 V there.
 constexpr Point CURVE[] = {
-    {4200, 100}, {4150, 90}, {4100, 80}, {4050, 68}, {4000, 56},
-    {3950, 44},  {3900, 33}, {3850, 23}, {3800, 14}, {3750, 7},
-    {3700, 0},
+    {4200, 100}, {4150, 93}, {4100, 85}, {4050, 77}, {4000, 68},
+    {3950, 59},  {3900, 50}, {3850, 41}, {3800, 32}, {3700, 18},
+    {3600, 9},   {3500, 4},  {3350, 1},  {3200, 0},
 };
 
 bool sampled = false;

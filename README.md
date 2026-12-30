@@ -24,7 +24,7 @@ foreground service fixed it (median delivery lag 0.13 s, zero heartbeat gaps
 
 **Steps 2-5 (BLE link + render) are implemented.** The app scans for the ESP32
 by service UUID, connects as a GATT client, classifies the maneuver on the
-phone, and writes NAV, APP, CALL and TIME frames. Firmware `0.2.0` advertises,
+phone, and writes NAV, APP, CALL and TIME frames. Firmware `0.2.2` advertises,
 logs every frame over serial, and renders the GC9A01: maneuver glyphs,
 status/app screens, call overlay, 12-hour local clock, battery badge and ring
 gauge, and the full-screen charging animation with ring sparkles. Short,
@@ -34,22 +34,22 @@ Bench hardware status:
 
 - Battery sense on GPIO 2 (10 kΩ/10 kΩ divider + 100 nF cap): verified and
   stable (e.g. `4.00 V 80%`, pin spread 0–2 mV, including with USB plugged).
-- USB-present sense on GPIO 4 (4.7 kΩ/7.5 kΩ divider): still pending — GPIO 4
-  reads ~0 mV with USB plugged, so charging is not detected and the charging
-  animation/STATUS bit 2 stay off. Wire `5V → 4.7 kΩ → GPIO 4 → 7.5 kΩ → GND`
-  (~2.9 V on USB, ~2.3 V on battery only).
+- USB-present sense on GPIO 4 (4.7 kΩ/7.5 kΩ divider): still pending. Tap the
+  charger/module Type-C VBUS, **not** the board `5V` pin once a boost supplies
+  it (~5 V on battery would always report charging). Wire
+  `charger VBUS → 4.7 kΩ → GPIO 4 → 7.5 kΩ → GND` and 100 nF at GPIO 4.
 - Physical button is on GPIO 5. There is no panel power latch yet: deep sleep
   drops the ESP32 but leaves the backlight supply powered.
 - **Battery boot issue:** at a ~3.6 V cell the board only shows backlight or
   freezes on the ORBIT splash. The SuperMini has no boost converter; on battery
   the `5V` rail is Vcell − BAT60B drop (~0.3 V), so the ME6217C33 LDO is in
-  dropout and display/BLE current spikes brown the ESP32 out. Treat ~3.7 V as
-  the usable floor; firmware 0.2.0 lowers peak loads and shuts down cleanly at
-  ≤ 3.70 V (`LOW BATTERY / CHARGE ME`) instead of reset-looping, and the gauge
-  is mapped to 3.7–4.2 V. A cheap MT3608/SX1308 boost to 5 V plus a Schottky
-  diode is the budget fix (₹50–80), with a 1S buck-boost as the better option. See
-  [docs/hardware-wiring.md](docs/hardware-wiring.md) and the full schematic
-  [docs/orbit-schematic.svg](docs/orbit-schematic.svg).
+  dropout and display/BLE current spikes brown the ESP32 out. Firmware `0.2.1`
+  is configured for the boosted 5 V path (3.2 V shutdown, 3.2–4.2 V gauge).
+  On the stock BAT60B path set `ORBIT_LOW_BATTERY_MV=3700` and use a 3.7–4.2 V
+  gauge curve; the boost-plus-Schottky fix (MT3608/SX1308 or the IP5306
+  power-bank module) is detailed in [docs/hardware-wiring.md](docs/hardware-wiring.md),
+  the stock schematic [docs/orbit-schematic.svg](docs/orbit-schematic.svg), and
+  the module wiring [docs/orbit-ip5306-wiring.svg](docs/orbit-ip5306-wiring.svg).
 
 Next: wire and verify the GPIO 4 USB-sense divider, ride-test the mounted
 display and real calls, confirm the SuperMini charge current for the 500 mAh

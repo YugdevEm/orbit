@@ -379,16 +379,30 @@ Manifest:
 
 ## 11. Display behaviour (v1)
 
-- Show the amber arrow glyph at 78% of its original size, the maneuver label,
-  the distance to the turn (`650 m`, `2.8 km`) and the ETA on separate lines so
-  they are never confused. ETA below 60 min is `ETA 24 MIN`; from 60 min it is
+- Show the amber arrow glyph at 78% of its original size, the instruction
+  label, the distance to the turn (`650 m`, `2.8 km`) and the ETA on separate
+  lines so they are never confused. Label and distance form one sentence:
+  `TURN LEFT` / `IN 650 M`, `GO STRAIGHT` / `FOR 2.8 KM`, `TAKE 1ST EXIT` /
+  `IN 80 M`, `KEEP RIGHT` / `IN 200 M`. The smaller preposition (`IN` for
+  turns/arrival, `FOR` for straight stretches) is drawn on the distance row,
+  baseline-aligned with the large distance text. If `distance_m` is unknown
+  (`0xFFFF`), the preposition is omitted. ETA below 60 min is `ETA 24 MIN`;
+  from 60 min it is
   combined hours and minutes, e.g. `ETA 1HR 40M`. The glyph is scaled so it
-  clears the direction label.
+  clears the instruction label.
 - A battery badge (`BAT 82%` or `BAT --%` when unknown) is drawn at the top of
   every screen while the device is on, including NAV, status screens, the call
   overlay and the boot splash.
-- `Arrive` → arrival icon, distance 0.
-- `Rerouting` → rerouting icon, keep the last distance dimmed.
+- `Arrive` → arrival icon, `ARRIVED`, no distance row.
+- `Rerouting` → rerouting icon, `REROUTING`, no distance row (the phone still
+  sends the last distance, but the display hides it).
+- Status-only screens (`ARRIVED`, `REROUTING`, `OFF ROUTE`, `STARTING NAV`)
+  omit the distance row; `DESTINATION` shows `DESTINATION` / `IN <distance>`.
+- Action labels are verb-first where space allows: `TURN LEFT` / `TURN RIGHT`,
+  `BEAR LEFT` / `BEAR RIGHT`, `MAKE A U-TURN`, `TAKE 1ST EXIT`,
+  `TAKE ROUNDABOUT`, `KEEP LEFT` / `KEEP RIGHT`, `TAKE RAMP`, `TAKE EXIT`.
+  `GO STRAIGHT` uses `FOR <distance>` instead of `IN` so a long straight
+  section doesn't read like an imminent turn.
 - No free-form instruction text in v1. A `TEXT` characteristic can be added
   later; the circular screen has little room for it. Fixed status screens are
   drawn from the `APP` state: `START RECORDING / IN ORBIT APP` when recording

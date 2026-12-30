@@ -55,9 +55,12 @@ constexpr int16_t RING_R = 119;
 constexpr float GLYPH_SCALE = 0.78f;
 
 // Navigation text rows, spaced so the turn label has top/bottom margin and
-// the distance stays clear of both the label and the round bezel.
-constexpr int16_t TURN_LABEL_Y = 167;
-constexpr int16_t DISTANCE_Y = 192;
+// the distance line ("IN 300 M") stays clear of both the label and the round
+// bezel. The distance row is raised slightly to make room for the "IN" prefix
+// beside the larger 3x distance text.
+constexpr int16_t TURN_LABEL_Y = 164;
+constexpr int16_t DISTANCE_Y = 184;
+constexpr int16_t DISTANCE_MAX_W = 146;
 
 // Used only when the phone cannot tell which way a U-turn bends (generic
 // 0x08): India drives on the left, so exits peel left and U-turns bend right.
@@ -1015,35 +1018,49 @@ void drawGlyphShape(const GlyphShape& s) {
     }
 }
 
-const char* shortLabel(uint8_t maneuver) {
+struct NavInstruction {
+    const char* action;
+    // Preposition shown beside the distance: "IN" for turns and arrivals,
+    // "FOR" for straight-ahead stretches, nullptr for status-only screens.
+    const char* preposition;
+};
+
+NavInstruction instructionFor(uint8_t maneuver) {
     switch (maneuver) {
-        case 0x00: return "NONE";
-        case 0x01: return "STRAIGHT";
-        case 0x02: return "LEFT";
-        case 0x03: return "RIGHT";
-        case 0x04: return "SLIGHT LEFT";
-        case 0x05: return "SLIGHT RIGHT";
-        case 0x06: return "SHARP LEFT";
-        case 0x07: return "SHARP RIGHT";
-        case 0x08: return "U-TURN";
-        case 0x09: return "ROUNDABOUT 1";
-        case 0x0A: return "ROUNDABOUT 2";
-        case 0x0B: return "ROUNDABOUT 3";
-        case 0x0C: return "ROUNDABOUT";
-        case 0x0D: return "MERGE";
-        case 0x0E: return "KEEP LEFT";
-        case 0x0F: return "KEEP RIGHT";
-        case 0x10: return "ON RAMP";
-        case 0x11: return "EXIT";
-        case 0x12: return "ARRIVED";
-        case 0x13: return "REROUTING";
-        case 0x14: return "OFF ROUTE";
-        case 0x15: return "STARTING";
-        case 0x16: return "DESTINATION";
-        case 0x17: return "U-TURN LEFT";
-        case 0x18: return "U-TURN RIGHT";
-        default: return "UNKNOWN";
+        case 0x00: return {"NO ROUTE", nullptr};
+        case 0x01: return {"GO STRAIGHT", "FOR"};
+        case 0x02: return {"TURN LEFT", "IN"};
+        case 0x03: return {"TURN RIGHT", "IN"};
+        case 0x04: return {"BEAR LEFT", "IN"};
+        case 0x05: return {"BEAR RIGHT", "IN"};
+        case 0x06: return {"SHARP LEFT", "IN"};
+        case 0x07: return {"SHARP RIGHT", "IN"};
+        case 0x08: return {"MAKE A U-TURN", "IN"};
+        case 0x09: return {"TAKE 1ST EXIT", "IN"};
+        case 0x0A: return {"TAKE 2ND EXIT", "IN"};
+        case 0x0B: return {"TAKE 3RD EXIT", "IN"};
+        case 0x0C: return {"TAKE ROUNDABOUT", "IN"};
+        case 0x0D: return {"MERGE", "IN"};
+        case 0x0E: return {"KEEP LEFT", "IN"};
+        case 0x0F: return {"KEEP RIGHT", "IN"};
+        case 0x10: return {"TAKE RAMP", "IN"};
+        case 0x11: return {"TAKE EXIT", "IN"};
+        case 0x12: return {"ARRIVED", nullptr};
+        case 0x13: return {"REROUTING", nullptr};
+        case 0x14: return {"OFF ROUTE", nullptr};
+        case 0x15: return {"STARTING NAV", nullptr};
+        case 0x16: return {"DESTINATION", "IN"};
+        case 0x17: return {"U-TURN LEFT", "IN"};
+        case 0x18: return {"U-TURN RIGHT", "IN"};
+        default: return {"UNKNOWN", nullptr};
     }
+}
+
+// Turn label row: the action only ("TURN LEFT", "KEEP RIGHT"). The distance
+// row below joins it as one sentence ("IN 300 M").
+void drawInstructionLabel(uint8_t maneuver) {
+    drawCenteredText(instructionFor(maneuver).action, TURN_LABEL_Y, 2,
+                     COLOR_INK);
 }
 
 // Arrival estimate, kept on its own line so it never mixes with the distance
@@ -1063,18 +1080,58 @@ void drawEta(uint16_t etaMin) {
     drawCenteredText(buf, 28, 2, COLOR_DIM);
 }
 
-void drawDistance(uint16_t distanceM, int16_t y, uint8_t size) {
-    char buf[24];
+void formatDistance(uint16_t distanceM, char* buf, size_t bufSize) {
     if (distanceM == orbit::UNKNOWN) {
-        snprintf(buf, sizeof(buf), "--");
+        snprintf(buf, bufSize, "--");
     } else if (distanceM >= 1000) {
-        snprintf(buf, sizeof(buf), "%u.%u KM",
+        snprintf(buf, bufSize, "%u.%u KM",
                  static_cast<unsigned>(distanceM / 1000),
                  static_cast<unsigned>((distanceM % 1000) / 100));
     } else {
-        snprintf(buf, sizeof(buf), "%u M", static_cast<unsigned>(distanceM));
+        snprintf(buf, bufSize, "%u M", static_cast<unsigned>(distanceM));
     }
-    drawCenteredText(buf, y, size, COLOR_TEXT);
+}
+
+// Distance row. Known distances get a smaller preposition ("IN" or "FOR")
+// on the same baseline as the large 3x distance, so the screen reads
+// "TURN LEFT" / "IN 300 M" or "GO STRAIGHT" / "FOR 2.8 KM". Longer values
+// fall back to 2x for the whole line so they never clip against the round
+// bezel. Unknown distance keeps "--" with no preposition.
+void drawDistance(uint16_t distanceM, const char* preposition, int16_t y) {
+    char buf[24];
+    formatDistance(distanceM, buf, sizeof(buf));
+    if (distanceM == orbit::UNKNOWN || preposition == nullptr) {
+        if (distanceM == orbit::UNKNOWN) {
+            drawCenteredText(buf, y, 3, COLOR_TEXT);
+        }
+        return;
+    }
+
+    constexpr uint8_t PREFIX_SIZE = 2;
+    constexpr uint8_t DIST_SIZE = 3;
+    constexpr int16_t GAP = 2;
+    const int16_t prefixW =
+        static_cast<int16_t>(strlen(preposition)) * 6 * PREFIX_SIZE;
+    const int16_t distW =
+        static_cast<int16_t>(strlen(buf)) * 6 * DIST_SIZE;
+    if (prefixW + GAP + distW <= DISTANCE_MAX_W) {
+        const int16_t totalW = prefixW + GAP + distW;
+        const int16_t x = (240 - totalW) / 2;
+        gfx->setTextSize(PREFIX_SIZE);
+        gfx->setTextColor(COLOR_TEXT, COLOR_BG);
+        gfx->setCursor(x, y + (DIST_SIZE - PREFIX_SIZE) * 8);
+        gfx->print(preposition);
+        gfx->setTextSize(DIST_SIZE);
+        gfx->setTextColor(COLOR_TEXT, COLOR_BG);
+        gfx->setCursor(x + prefixW + GAP, y);
+        gfx->print(buf);
+        return;
+    }
+
+    char line[32];
+    snprintf(line, sizeof(line), "%s %s", preposition, buf);
+    drawCenteredText(line, y + (DIST_SIZE - PREFIX_SIZE) * 4, PREFIX_SIZE,
+                     COLOR_TEXT);
 }
 
 void sanitizeCaller(const char* src, char* out, size_t outSize) {
@@ -1137,8 +1194,11 @@ void drawNav(uint8_t maneuver, uint16_t distanceM, uint16_t etaMin,
     gfx->fillScreen(COLOR_BG);
     drawEta(etaMin);
     drawGlyph(maneuver);
-    drawCenteredText(shortLabel(maneuver), TURN_LABEL_Y, 2, COLOR_INK);
-    drawDistance(distanceM, DISTANCE_Y, 3);
+    drawInstructionLabel(maneuver);
+    const NavInstruction inst = instructionFor(maneuver);
+    if (inst.preposition != nullptr) {
+        drawDistance(distanceM, inst.preposition, DISTANCE_Y);
+    }
     drawRing(now);
     drawBatteryBadge();
 }
@@ -1147,8 +1207,8 @@ void drawNav(uint8_t maneuver, uint16_t distanceM, uint16_t etaMin,
 // element that changed avoids the full-black flash from fillScreen().
 void clearGlyphArea() { gfx->fillRect(60, 50, 120, 112, COLOR_BG); }
 void clearEtaArea() { gfx->fillRect(49, 27, 142, 17, COLOR_BG); }
-void clearTurnLabelArea() { gfx->fillRect(30, 165, 180, 18, COLOR_BG); }
-void clearDistanceArea() { gfx->fillRect(60, 190, 120, 25, COLOR_BG); }
+void clearTurnLabelArea() { gfx->fillRect(30, 162, 180, 18, COLOR_BG); }
+void clearDistanceArea() { gfx->fillRect(47, 182, 146, 26, COLOR_BG); }
 void clearBatteryBadgeArea() { gfx->fillRect(94, 5, 52, 10, COLOR_BG); }
 
 constexpr uint32_t MORPH_MS = 280;
@@ -1203,18 +1263,22 @@ void drawMorphFrame(uint32_t now) {
 void updateNav(uint8_t maneuver, uint16_t distanceM, uint16_t etaMin,
                uint8_t oldManeuver, uint16_t oldDistance, uint16_t oldEta,
                bool batteryChanged, uint32_t now) {
-    if (maneuver != oldManeuver) {
+    const bool maneuverChanged = maneuver != oldManeuver;
+    if (maneuverChanged) {
         startGlyphMorph(oldManeuver, maneuver, now);
         clearTurnLabelArea();
-        drawCenteredText(shortLabel(maneuver), TURN_LABEL_Y, 2, COLOR_INK);
+        drawInstructionLabel(maneuver);
     }
     if (etaMin != oldEta) {
         clearEtaArea();
         drawEta(etaMin);
     }
-    if (distanceM != oldDistance) {
+    if (maneuverChanged || distanceM != oldDistance) {
         clearDistanceArea();
-        drawDistance(distanceM, DISTANCE_Y, 3);
+        const NavInstruction inst = instructionFor(maneuver);
+        if (inst.preposition != nullptr) {
+            drawDistance(distanceM, inst.preposition, DISTANCE_Y);
+        }
     }
     if (batteryChanged) {
         clearBatteryBadgeArea();
